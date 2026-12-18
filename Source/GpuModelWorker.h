@@ -82,8 +82,10 @@ private:
         bool active{};
         bool keyDown{};
         bool hammerActive{};
+        bool releasing{};
         float hammerPeak{};
         std::uint32_t hammerAge{};
+        std::uint32_t releaseAge{};
     };
 
     static constexpr std::uint32_t audioCapacity = 65536u;
@@ -115,6 +117,7 @@ private:
         std::fill_n(outputFrames.data(), frames, 0.0f);
         const float sr = static_cast<float>(sampleRate.load(std::memory_order_relaxed));
         std::uint32_t eventIndex = 0;
+        constexpr std::uint32_t maximumReleaseFrames = 12u * 96000u;
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
             while (eventIndex < eventCount && events[eventIndex].sampleOffset <= frame) {
                 apply(events[eventIndex]);
@@ -134,9 +137,16 @@ private:
                     velocityFrames[index] = v;
                 }
             }
-            for (auto& voice : voices)
+            for (auto& voice : voices) {
                 if (voice.hammerActive && voice.hammerAge < 0xffffffffu)
                     ++voice.hammerAge;
+                if (voice.active && voice.releasing) {
+                    if (voice.releaseAge < maximumReleaseFrames)
+                        ++voice.releaseAge;
+                    if (voice.releaseAge >= static_cast<std::uint32_t>(12.0f * sr))
+                        voice = {};
+                }
+            }
         }
         while (eventIndex < eventCount) apply(events[eventIndex++]);
         if (g1::engine::queryState().allocated &&
@@ -182,8 +192,11 @@ private:
             for (auto& voice : voices)
                 if (!voice.active) { target = &voice; break; }
             if (target == nullptr) {
+                // Reclaim the oldest release tail before stealing a held key.
                 for (auto& voice : voices)
-                    if (!voice.keyDown) { target = &voice; break; }
+                    if (voice.releasing &&
+                        (target == nullptr || voice.releaseAge > target->releaseAge))
+                        target = &voice;
             }
             if (target == nullptr)
                 target = &voices[0];
@@ -198,17 +211,27 @@ private:
             if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
                 *target = {};
             } else {
-                *target = {event.note, channel, event.value, layout.firstStringLane,
-                           layout.activeStringCount, true, true, true,
-                           0.00045f * event.value, 0u};
+                *target = {};
+                target->note = event.note;
+                target->channel = channel;
+                target->velocity = event.value;
+                target->firstStringLane = layout.firstStringLane;
+                target->activeStringCount = layout.activeStringCount;
+                target->active = true;
+                target->keyDown = true;
+                target->hammerActive = true;
+                target->hammerPeak = 0.00045f * event.value;
             }
         } else if (type == MidiEventType::noteOff) {
             for (auto& voice : voices) {
                 if (voice.active && voice.keyDown && voice.channel == channel &&
                     voice.note == event.note) {
                     voice.keyDown = false;
-                    if (!sustain[channel - 1])
-                        voice.active = false;
+                    if (!sustain[channel - 1]) {
+                        voice.releasing = true;
+                        voice.releaseAge = 0;
+                        voice.hammerActive = false;
+                    }
                     break;
                 }
             }
@@ -218,14 +241,20 @@ private:
             sustain[index] = event.value >= 0.5f;
             if (wasDown && !sustain[index])
                 for (auto& voice : voices)
-                    if (voice.active && voice.channel == channel && !voice.keyDown)
-                        voice.active = false;
+                    if (voice.active && voice.channel == channel && !voice.keyDown) {
+                        voice.releasing = true;
+                        voice.releaseAge = 0;
+                        voice.hammerActive = false;
+                    }
         } else if (type == MidiEventType::allNotesOff) {
             for (auto& voice : voices)
                 if (voice.active && voice.channel == channel) {
                     voice.keyDown = false;
-                    if (!sustain[channel - 1])
-                        voice.active = false;
+                    if (!sustain[channel - 1]) {
+                        voice.releasing = true;
+                        voice.releaseAge = 0;
+                        voice.hammerActive = false;
+                    }
                 }
         } else if (type == MidiEventType::allSoundOff) {
             for (auto& voice : voices)
