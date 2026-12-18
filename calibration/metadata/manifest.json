@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "instrument": "Estonia-Minion 163 cm grand mensura reference",
+  "target_instrument_identity": "reference mensura only; not a measured target piano",
+  "measurement_data_included": false,
+  "allowed_provenance": ["literature", "derived", "estimated"],
+  "excluded_provenance": ["measured"],
+  "internal_numeric_precision": "FP32",
+  "polyphony_voices": 256,
+  "strings_per_voice_slot": 3,
+  "maximum_string_lanes": 768,
+  "shared_soundboard_modes": 96,
+  "notes": [
+    "Mensura values are literature-derived reference data, not measurements of the user's target instrument.",
+    "No soundboard modal or string termination coefficients are populated in this starter manifest.",
+    "Blank template cells mean unknown, not zero."
+  ]
+}
