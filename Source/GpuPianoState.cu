@@ -23,7 +23,8 @@ constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCo
 constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*24u
     + static_cast<std::uint64_t>(modes)*5u + couplingCount
     + static_cast<std::uint64_t>(stringCount)*maximumRenderBlockFrames*2u
-    + maximumRenderBlockFrames + maximumRenderGridBlocks;
+    + maximumRenderBlockFrames + maximumRenderGridBlocks
+    + static_cast<std::uint64_t>(modes)*maximumRenderGridBlocks;
 constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<std::uint64_t>(stringCount)*2u*sizeof(std::uint32_t);
 struct DeviceLayout {
  float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;
@@ -33,7 +34,7 @@ struct DeviceLayout {
  float *bridgeImpedance,*bridgeIncidentPrevious;
  std::uint32_t *delayLength,*cursor;
  float *soundboardPosition,*soundboardVelocity,*modeOmega,*modeDamping,*modeMass;
- float *renderCompressionFrames,*renderVelocityFrames,*renderOutput,*renderBlockSums;
+ float *renderCompressionFrames,*renderVelocityFrames,*renderOutput,*renderBlockSums,*modeForcePartials;
 };
 std::mutex stateMutex;
 void* stateBlock=nullptr;
@@ -149,7 +150,7 @@ struct RenderKernelParams {
  float* forward; float* backward; const std::uint32_t* delayLength; std::uint32_t* cursor;
  float* bridgeForce; float* contactForceDiagnostic; float* pickup;
  const float* shape; const float* omega; const float* damping; const float* mass;
- float* modePosition; float* modeVelocity; float* output; float* blockSums;
+ float* modePosition; float* modeVelocity; float* output; float* blockSums; float* modeForcePartials;
  std::uint32_t frameCount; std::uint32_t gridBlocks; float dt; float outputNormalization;
 };
 
@@ -186,11 +187,30 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
      p.cursor[lane]=(next>=p.delayLength[lane])?0u:next;
    }
    grid.sync();
+   // Distribute each mode's string-force projection across every CTA.
+   // Each CTA reduces its lane partition, then the cooperative grid combines
+   // the small per-CTA partials before advancing the shared modal state.
+   for(unsigned m=0;m<modes;++m) {
+     float partial=0.0f;
+     for(unsigned lane=blockIdx.x*blockDim.x+threadIdx.x;
+         lane<stringCount;lane+=p.gridBlocks*blockDim.x)
+       partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
+     reduction[threadIdx.x]=partial;
+     __syncthreads();
+     for(unsigned stride=blockDim.x/2u;stride>0u;stride>>=1u) {
+       if(threadIdx.x<stride) reduction[threadIdx.x]+=reduction[threadIdx.x+stride];
+       __syncthreads();
+     }
+     if(threadIdx.x==0u)
+       p.modeForcePartials[static_cast<std::uint64_t>(blockIdx.x)*modes+m]=reduction[0];
+     __syncthreads();
+   }
+   grid.sync();
    if(globalThread<modes) {
      const unsigned m=globalThread;
      float generalizedForce=0.0f;
-     for(unsigned lane=0;lane<stringCount;++lane)
-       generalizedForce+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
+     for(unsigned block=0;block<p.gridBlocks;++block)
+       generalizedForce+=p.modeForcePartials[static_cast<std::uint64_t>(block)*modes+m];
      const float w=p.omega[m],alpha=0.5f*p.damping[m],w2=w*w,q=w2-alpha*alpha;
      const float equilibrium=generalizedForce/(p.mass[m]*w2);
      const float y=p.modePosition[m]-equilibrium,mv=p.modeVelocity[m];
@@ -400,7 +420,8 @@ bool initializeDeviceState() noexcept {
  layout.renderCompressionFrames=p;p+=static_cast<std::uint64_t>(stringCount)*maximumRenderBlockFrames;
  layout.renderVelocityFrames=p;p+=static_cast<std::uint64_t>(stringCount)*maximumRenderBlockFrames;
  layout.renderOutput=p;p+=maximumRenderBlockFrames;
- layout.renderBlockSums=p;
+ layout.renderBlockSums=p;p+=maximumRenderGridBlocks;
+ layout.modeForcePartials=p;
  auto* integers=reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(memory)+floatCount*sizeof(float));
  layout.delayLength=integers;
  layout.cursor=integers+stringCount;
@@ -686,7 +707,7 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
    layout.forward,layout.backward,layout.delayLength,layout.cursor,
    layout.bridgeForce,layout.hammerContactForce,layout.pickupOutput,layout.bridgeShape,
    layout.modeOmega,layout.modeDamping,layout.modeMass,layout.soundboardPosition,
-   layout.soundboardVelocity,layout.renderOutput,layout.renderBlockSums,frameCount,gridBlocks,dtSeconds,outputNormalization
+   layout.soundboardVelocity,layout.renderOutput,layout.renderBlockSums,layout.modeForcePartials,frameCount,gridBlocks,dtSeconds,outputNormalization
  };
  void* kernelArgs[]={&params};
  if(cudaLaunchCooperativeKernel(reinterpret_cast<void*>(renderCoupledBlockKernel),
