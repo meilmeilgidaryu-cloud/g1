@@ -36,3 +36,10 @@ Current processor is a silent compile scaffold, not a playable piano. Physical-m
 - The same uploaded bridge-shape matrix projects global modal displacement back to every string bridge, so the coupling map is reciprocal in both directions.
 - Modal angular frequencies, damping, modal masses and bridge-shape coefficients must be supplied from a measured/calibrated instrument dataset. The engine deliberately supplies no guessed modal values.
 - The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. The MIDI renderer, hammer contact solver, waveguide time-step kernels, and asynchronous audio transport remain unfinished.
+
+## Bidirectional string waveguide kernel checkpoint
+- Added a CUDA one-sample stepping kernel for 768 independent bidirectional delay-line strings.
+- Each string has a separately uploaded delay length and hammer/bridge reflection coefficient; coefficients are validated and there are no generated defaults.
+- The kernel exchanges traveling-wave values at the hammer and bridge boundaries and reports the bridge-end traveling-wave sum.
+- This is a low-level stepping primitive, not yet a calibrated complete string model: dispersion/loss filters, nonlinear hammer contact, measured instrument parameter tables, MIDI voice allocation, and realtime-safe asynchronous audio transport are still required.
+- The exposed host API uses synchronous transfers and is diagnostic only; it is not wired into processBlock.
