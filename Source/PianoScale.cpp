@@ -109,12 +109,14 @@ bool deriveStringScale(int midiNote, double sampleRate, StringScaleDerived& out)
     if (!(length > 0.0 && density > 0.0 && tension > 0.0)) return false;
     const double speed = std::sqrt(tension / density);
     const double impedance = std::sqrt(tension * density);
-    const double delay = (2.0 * length / speed) * sampleRate;
+    // Each directional waveguide stores one-way propagation from one boundary
+    // to the other. Two such delays form the full string period 2L/c = 1/f.
+    const double delay = (length / speed) * sampleRate;
     if (!std::isfinite(speed) || !std::isfinite(impedance) || !std::isfinite(delay) ||
         delay < 1.0 || delay > 4096.0) return false;
     out.waveSpeedMetresPerSecond = static_cast<float>(speed);
     out.characteristicImpedanceNsPerMetre = static_cast<float>(impedance);
-    out.roundTripDelaySamples = static_cast<std::uint32_t>(std::llround(delay));
+    out.oneWayDelaySamples = static_cast<std::uint32_t>(std::llround(delay));
     return true;
 }
 }
