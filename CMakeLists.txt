@@ -41,7 +41,11 @@ if(CMAKE_CUDA_COMPILER)
   add_library(g1_cuda_backend STATIC Source/GpuBackend.cu Source/GpuPianoState.cu)
   target_include_directories(g1_cuda_backend PUBLIC Source)
   target_link_libraries(g1_cuda_backend PUBLIC CUDA::cudart)
-  set_target_properties(g1_cuda_backend PROPERTIES CUDA_ARCHITECTURES ${G1_CUDA_ARCHITECTURES} POSITION_INDEPENDENT_CODE ON)
+  set_target_properties(g1_cuda_backend PROPERTIES
+    CUDA_ARCHITECTURES ${G1_CUDA_ARCHITECTURES}
+    CUDA_SEPARABLE_COMPILATION ON
+    CUDA_RESOLVE_DEVICE_SYMBOLS ON
+    POSITION_INDEPENDENT_CODE ON)
   if(MSVC)
     target_compile_options(g1_cuda_backend PRIVATE
       $<$<COMPILE_LANGUAGE:CUDA>:-Wno-deprecated-gpu-targets>
