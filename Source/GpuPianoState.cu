@@ -106,6 +106,37 @@ __global__ void convertHammerForceToWaveKernel(const float* contactForce,
  // Integrate that boundary velocity over this step to obtain displacement amplitude.
  displacementExcitation[s]=contactForce[s]*dt/(2.0f*bridgeImpedance[s]);
 }
+__global__ void stepHammerAndCoupledWaveguidesKernel(
+ const float* compression,const float* compressionVelocity,
+ float* q1,float* q2,const float* k1,const float* k3,const float* c0,
+ const float* km1,const float* tau1,const float* km2,const float* tau2,
+ const float* bridgeImpedance,const float* hammerReflection,const float* bridgeReflection,
+ const float* bridgePosition,const float* bridgeVelocity,float* previousIncident,
+ float* forward,float* backward,const std::uint32_t* delayLength,std::uint32_t* cursor,
+ float* bridgeForce,float* pickup,float dt)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ const float x=compression[s], v=compressionVelocity[s];
+ const float a1=expf(-dt/tau1[s]), a2=expf(-dt/tau2[s]);
+ q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
+ q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
+ const float contact=fmaxf(0.0f,k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s]);
+ const float excitation=contact*dt/(2.0f*bridgeImpedance[s]);
+ const std::uint32_t index=cursor[s];
+ const std::uint64_t base=static_cast<std::uint64_t>(s)*delaySamples;
+ const float incident=forward[base+index];
+ const float reflected=backward[base+index];
+ const float incidentVelocity=(incident-previousIncident[s])/dt;
+ previousIncident[s]=incident;
+ pickup[s]=incident+reflected;
+ const float reflection=bridgeReflection[s];
+ backward[base+index]=reflection*incident+(1.0f-reflection)*bridgePosition[s];
+ forward[base+index]=hammerReflection[s]*reflected+excitation;
+ bridgeForce[s]=(1.0f-reflection)*bridgeImpedance[s]*(incidentVelocity-bridgeVelocity[s]);
+ const std::uint32_t next=index+1u;
+ cursor[s]=(next>=delayLength[s])?0u:next;
+}
 __global__ void configureVoiceLanesKernel(
  float* forward,float* backward,std::uint32_t* delayLength,std::uint32_t* cursor,
  float* hammerReflection,float* bridgeReflection,float* bridgeImpedance,
@@ -500,20 +531,14 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  const dim3 stringGrid((stringCount+127u)/128u);
  for(std::uint32_t frame=0;frame<frameCount;++frame) {
    const auto offset=static_cast<std::uint64_t>(frame)*stringCount;
-   stepHammerContactKernel<<<stringGrid,128>>>(layout.renderCompressionFrames+offset,
-     layout.renderVelocityFrames+offset,layout.hammerK1,layout.hammerK3,layout.hammerC0,
-     layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerQ1,
-     layout.hammerKMaxwell2,layout.hammerTau2,layout.hammerQ2,
-     layout.hammerContactForce,dtSeconds);
-   if(cudaGetLastError()!=cudaSuccess) return false;
-   convertHammerForceToWaveKernel<<<stringGrid,128>>>(layout.hammerContactForce,
-     layout.bridgeImpedance,layout.hammerExcitation,dtSeconds);
-   if(cudaGetLastError()!=cudaSuccess) return false;
-   stepCoupledWaveguidesKernel<<<stringGrid,128>>>(layout.forward,layout.backward,
-     layout.delayLength,layout.cursor,layout.hammerReflection,layout.bridgeReflection,
-     layout.hammerExcitation,layout.bridgePosition,layout.bridgeVelocity,
-     layout.bridgeImpedance,layout.bridgeIncidentPrevious,layout.bridgeForce,
-     layout.pickupOutput,dtSeconds);
+   stepHammerAndCoupledWaveguidesKernel<<<stringGrid,128>>>(
+     layout.renderCompressionFrames+offset,layout.renderVelocityFrames+offset,
+     layout.hammerQ1,layout.hammerQ2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
+     layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
+     layout.bridgeImpedance,layout.hammerReflection,layout.bridgeReflection,
+     layout.bridgePosition,layout.bridgeVelocity,layout.bridgeIncidentPrevious,
+     layout.forward,layout.backward,layout.delayLength,layout.cursor,
+     layout.bridgeForce,layout.pickupOutput,dtSeconds);
    if(cudaGetLastError()!=cudaSuccess) return false;
    advanceModesKernel<<<1,128>>>(layout.bridgeForce,layout.bridgeShape,layout.modeOmega,
      layout.modeDamping,layout.modeMass,layout.soundboardPosition,
