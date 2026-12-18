@@ -38,7 +38,7 @@ target_compile_definitions(g1 PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
 target_link_libraries(g1 PRIVATE juce::juce_audio_utils juce::juce_audio_processors
   juce::juce_dsp juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 if(CMAKE_CUDA_COMPILER)
-  add_library(g1_cuda_backend STATIC Source/GpuBackend.cu)
+  add_library(g1_cuda_backend STATIC Source/GpuBackend.cu Source/GpuPianoState.cu)
   target_include_directories(g1_cuda_backend PUBLIC Source)
   target_link_libraries(g1_cuda_backend PUBLIC CUDA::cudart)
   set_target_properties(g1_cuda_backend PROPERTIES CUDA_ARCHITECTURES ${G1_CUDA_ARCHITECTURES} POSITION_INDEPENDENT_CODE ON)
