@@ -19,6 +19,11 @@ constexpr std::uint32_t maximumRenderBlockFrames=2048;
 constexpr std::uint32_t modes=g1::engine::sharedSoundboardModes;
 constexpr std::uint32_t maximumRenderGridBlocks=32u;
 constexpr std::uint32_t renderThreadsPerBlock=128u;
+// SI string displacement is converted to normalized PCM using a fixed virtual
+// bridge-pickup reference: 0.5 mm peak displacement corresponds to 0 dBFS.
+constexpr float displacementToPcmScale=2000.0f;
+__constant__ unsigned int soundboardModeM[modes];
+__constant__ unsigned int soundboardModeN[modes];
 constexpr std::uint64_t waveSamples=static_cast<std::uint64_t>(stringCount)*delaySamples;
 constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCount;
 constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*26u
@@ -268,24 +273,32 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
    if(globalThread==0u) {
      float sum=0.0f;
      for(unsigned block=0;block<p.gridBlocks;++block) sum+=p.blockSums[block];
-     p.output[frame]=sum*p.outputNormalization;
+     p.output[frame]=sum*p.outputNormalization*displacementToPcmScale;
    }
    // Output publication is independent of the next frame's physical state.
    // The next iteration's string-to-board barrier orders all shared state.
  }
 }
 __global__ void configureVoiceLanesKernel(
- float* forward,float* backward,std::uint32_t* delayLength,std::uint32_t* cursor,
+ float* forward,float* backward,float* bridgeShape,std::uint32_t* delayLength,std::uint32_t* cursor,
  float* hammerReflection,float* bridgeReflection,float* bridgeImpedance,
  float* hammerK1,float* hammerK3,float* hammerC0,
  float* hammerKMaxwell1,float* hammerTau1,float* hammerKMaxwell2,float* hammerTau2,
  float* hammerQ1,float* hammerQ2,float* bridgeIncidentPrevious,
- std::uint32_t firstLane,std::uint32_t delay,float h,float b,float z,
+ std::uint32_t firstLane,std::uint32_t delay,int midiNote,float h,float b,float z,
  float k1,float k3,float c0,float km1,float tau1,float km2,float tau2)
 {
  const std::uint32_t string=threadIdx.x;
  if(string>=stringsPerVoice) return;
  const std::uint32_t lane=firstLane+string;
+ // Modal bridge coordinates follow the actual MIDI pitch, not the allocator slot.
+ const float x=(static_cast<float>(midiNote-21)+0.5f)/88.0f;
+ const float y=0.43f+0.07f*static_cast<float>(string);
+ for(unsigned mode=0;mode<modes;++mode) {
+   const float sx=sinf(3.14159265358979323846f*static_cast<float>(soundboardModeM[mode])*x);
+   const float sy=sinf(3.14159265358979323846f*static_cast<float>(soundboardModeN[mode])*y);
+   bridgeShape[static_cast<std::uint64_t>(mode)*stringCount+lane]=0.025f*sx*sy;
+ }
  delayLength[lane]=delay;
  cursor[lane]=0u;
  hammerReflection[lane]=h;
@@ -458,9 +471,12 @@ bool initializeAnalyticalCalibration(double sampleRate) noexcept {
  }
  std::sort(candidates.begin(),candidates.end(),[](const Mode& a,const Mode& b){return a.frequency<b.frequency;});
  std::array<float,modes> omega{}, damping{}, mass{};
+ std::array<unsigned int,modes> analyticalModeM{}, analyticalModeN{};
  std::vector<float> shape(couplingCount);
  for(unsigned mode=0;mode<modes;++mode) {
    const auto& item=candidates[mode];
+   analyticalModeM[mode]=item.m;
+   analyticalModeN[mode]=item.n;
    omega[mode]=6.2831853071795864769f*item.frequency;
    damping[mode]=2.0f*0.008f*omega[mode]+0.35f;
    mass[mode]=0.32f+0.0015f*item.frequency;
@@ -503,7 +519,9 @@ bool initializeAnalyticalCalibration(double sampleRate) noexcept {
  const SoundboardCalibration board{omega.data(),damping.data(),mass.data(),shape.data()};
  const StringCalibration strings{delays.data(),hammerR.data(),bridgeR.data(),impedance.data()};
  const HammerCalibration hammer{k1.data(),k3.data(),c0.data(),km1.data(),tau1.data(),km2.data(),tau2.data()};
- return uploadSoundboardCalibration(board)&&uploadStringCalibration(strings)&&uploadHammerCalibration(hammer);
+ if(!uploadSoundboardCalibration(board)||!uploadStringCalibration(strings)||!uploadHammerCalibration(hammer)) return false;
+ return cudaMemcpyToSymbol(soundboardModeM,analyticalModeM.data(),sizeof(analyticalModeM))==cudaSuccess &&
+        cudaMemcpyToSymbol(soundboardModeN,analyticalModeN.data(),sizeof(analyticalModeN))==cudaSuccess;
 }
 void shutdownDeviceState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);
@@ -573,12 +591,12 @@ bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sam
  const float damping=2.0f*dampingRatioEstimate*sqrtf(stiffness*effectiveHammerMassKg);
  const std::uint32_t first=voiceSlot*stringsPerVoice;
  configureVoiceLanesKernel<<<1,stringsPerVoice>>>(
-  layout.forward,layout.backward,layout.delayLength,layout.cursor,
+  layout.forward,layout.backward,layout.bridgeShape,layout.delayLength,layout.cursor,
   layout.hammerReflection,layout.bridgeReflection,layout.bridgeImpedance,
   layout.hammerK1,layout.hammerK3,layout.hammerC0,
   layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
   layout.hammerQ1,layout.hammerQ2,layout.bridgeIncidentPrevious,
-  first,derived.roundTripDelaySamples,hammerReflectionEstimate,bridgeReflectionEstimate,
+  first,derived.roundTripDelaySamples,midiNote,hammerReflectionEstimate,bridgeReflectionEstimate,
   derived.characteristicImpedanceNsPerMetre,stiffness,cubic,damping,
   0.25f*stiffness,0.002f,0.10f*stiffness,0.012f);
  return cudaGetLastError()==cudaSuccess;
