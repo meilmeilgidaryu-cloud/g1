@@ -60,10 +60,6 @@ public:
     {
         return renderFailures.load(std::memory_order_relaxed);
     }
-    std::uint32_t activeVoiceCount() const noexcept
-    {
-        return activeVoices.load(std::memory_order_relaxed);
-    }
 
     int readAudio(float* destination, int frames) noexcept
     {
