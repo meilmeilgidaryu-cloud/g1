@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 namespace g1::engine {
-inline constexpr std::uint32_t maximumVoices = 256;
+inline constexpr std::uint32_t maximumVoices = 768;
 inline constexpr std::uint32_t stringsPerVoice = 3;
 inline constexpr std::uint32_t sharedSoundboardModes = 96;
 struct StateInfo { bool allocated{}; std::uint64_t bytes{}; std::uint32_t voices{}, stringsPerVoice{}, soundboardModes{}; };

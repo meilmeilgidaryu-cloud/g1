@@ -24,8 +24,8 @@ void freeDeviceBytes(void* pointer) noexcept;
 bool tryReserveBytes(std::uint64_t bytes) noexcept;
 void releaseReservedBytes(std::uint64_t bytes) noexcept;
 
-constexpr std::uint32_t defaultBudgetMiB = 512;
-constexpr std::uint32_t maximumBudgetMiB = 512;
-constexpr std::uint32_t maximumVoices = 256;
+constexpr std::uint32_t defaultBudgetMiB = 1536;
+constexpr std::uint32_t maximumBudgetMiB = 1536;
+constexpr std::uint32_t maximumVoices = 768;
 static_assert(sizeof(float) == 4, "FP32 storage is mandatory");
 }

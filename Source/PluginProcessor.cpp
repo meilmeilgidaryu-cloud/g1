@@ -14,8 +14,9 @@ public:
         title.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(title);
 
-        budgetSelector.addItem("256 MiB", 256);
-        budgetSelector.addItem("512 MiB (maximum)", 512);
+        budgetSelector.addItem("512 MiB", 512);
+        budgetSelector.addItem("1 GiB", 1024);
+        budgetSelector.addItem("1.5 GiB (maximum)", 1536);
         budgetSelector.setSelectedId(static_cast<int>(g1::gpu::defaultBudgetMiB));
         addAndMakeVisible(budgetSelector);
 
