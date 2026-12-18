@@ -21,7 +21,7 @@ constexpr std::uint32_t maximumRenderGridBlocks=32u;
 constexpr std::uint32_t renderThreadsPerBlock=128u;
 constexpr std::uint64_t waveSamples=static_cast<std::uint64_t>(stringCount)*delaySamples;
 constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCount;
-constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*24u
+constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*26u
     + static_cast<std::uint64_t>(modes)*5u + couplingCount
     + static_cast<std::uint64_t>(stringCount)*maximumRenderBlockFrames*2u
     + maximumRenderBlockFrames + maximumRenderGridBlocks
@@ -30,7 +30,7 @@ constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<s
 struct DeviceLayout {
  float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;
  float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;
- float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;
+ float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;\n float *hammerDecay1,*hammerDecay2;
  float *hammerCompressionInput,*hammerVelocityInput,*hammerContactForce;
  float *bridgeImpedance,*bridgeIncidentPrevious;
  std::uint32_t *delayLength,*cursor;
@@ -144,7 +144,7 @@ __global__ void stepHammerAndCoupledWaveguidesKernel(
 }
 struct RenderKernelParams {
  const float* compressionFrames; const float* velocityFrames;
- float* q1; float* q2; const float* k1; const float* k3; const float* c0;
+ float* q1; float* q2; const float* decay1; const float* decay2; const float* k1; const float* k3; const float* c0;
  const float* km1; const float* tau1; const float* km2; const float* tau2;
  const float* bridgeImpedance; const float* hammerReflection; const float* bridgeReflection;
  float* bridgePosition; float* bridgeVelocity; float* previousIncident;
@@ -168,7 +168,7 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
    for(unsigned lane=globalThread;lane<stringCount;lane+=totalThreads) {
      const std::uint64_t inputOffset=static_cast<std::uint64_t>(frame)*stringCount+lane;
      const float x=p.compressionFrames[inputOffset],v=p.velocityFrames[inputOffset];
-     const float a1=expf(-p.dt/p.tau1[lane]),a2=expf(-p.dt/p.tau2[lane]);
+     const float a1=p.decay1[lane],a2=p.decay2[lane];
      p.q1[lane]=a1*p.q1[lane]+p.km1[lane]*p.tau1[lane]*(1.0f-a1)*v;
      p.q2[lane]=a2*p.q2[lane]+p.km2[lane]*p.tau2[lane]*(1.0f-a2)*v;
      const float contact=fmaxf(0.0f,p.k1[lane]*x+p.k3[lane]*x*x*x+p.c0[lane]*v+p.q1[lane]+p.q2[lane]);
@@ -417,7 +417,7 @@ bool initializeDeviceState() noexcept {
  layout.hammerC0=p;p+=stringCount; layout.hammerKMaxwell1=p;p+=stringCount;
  layout.hammerTau1=p;p+=stringCount; layout.hammerQ1=p;p+=stringCount;
  layout.hammerKMaxwell2=p;p+=stringCount; layout.hammerTau2=p;p+=stringCount;
- layout.hammerQ2=p;p+=stringCount; layout.hammerCompressionInput=p;p+=stringCount;
+ layout.hammerQ2=p;p+=stringCount; layout.hammerDecay1=p;p+=stringCount; layout.hammerDecay2=p;p+=stringCount; layout.hammerCompressionInput=p;p+=stringCount;
  layout.hammerVelocityInput=p;p+=stringCount; layout.hammerContactForce=p;p+=stringCount;
  layout.bridgeImpedance=p;p+=stringCount; layout.bridgeIncidentPrevious=p;p+=stringCount;
  layout.renderCompressionFrames=p;p+=static_cast<std::uint64_t>(stringCount)*maximumRenderBlockFrames;
@@ -686,6 +686,17 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock||!stringsCalibrated||!calibrated||!hammerCalibrated) return false;
  const auto inputBytes=static_cast<std::size_t>(frameCount)*stringCount*sizeof(float);
+ static float cachedDecayDt=0.0f;
+ if(cachedDecayDt!=dtSeconds) {
+   std::vector<float> decay1(stringCount),decay2(stringCount);
+   for(std::uint32_t lane=0;lane<stringCount;++lane) {
+     decay1[lane]=std::exp(-dtSeconds / static_cast<double>(0.002f));
+     decay2[lane]=std::exp(-dtSeconds / static_cast<double>(0.012f));
+   }
+   if(cudaMemcpy(layout.hammerDecay1,decay1.data(),stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess ||
+      cudaMemcpy(layout.hammerDecay2,decay2.data(),stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+   cachedDecayDt=dtSeconds;
+ }
  const auto uploadStart=std::chrono::steady_clock::now();
  if(cudaMemcpy(layout.renderCompressionFrames,compressionFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.renderVelocityFrames,velocityFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess)
@@ -712,7 +723,7 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  const std::uint32_t gridBlocks=std::min(residentBlocks,maximumRenderGridBlocks);
  RenderKernelParams params{
    layout.renderCompressionFrames,layout.renderVelocityFrames,
-   layout.hammerQ1,layout.hammerQ2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
+   layout.hammerQ1,layout.hammerQ2,layout.hammerDecay1,layout.hammerDecay2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
    layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
    layout.bridgeImpedance,layout.hammerReflection,layout.bridgeReflection,
    layout.bridgePosition,layout.bridgeVelocity,layout.bridgeIncidentPrevious,
