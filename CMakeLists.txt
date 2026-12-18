@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(G1_ENABLE_CUDA "Build CUDA backend when toolkit is available" ON)
 set(G1_CUDA_ARCHITECTURES "61" CACHE STRING "GTX 1050 Pascal SM 6.1")
+if(MSVC)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
+endif()
 include(CheckLanguage)
 if(G1_ENABLE_CUDA)
   check_language(CUDA)
@@ -27,6 +30,7 @@ juce_add_plugin(g1
   PRODUCT_NAME "g1 Physical Piano" FORMATS VST3 Standalone
   IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
+juce_generate_juce_header(g1)
 target_sources(g1 PRIVATE Source/PluginProcessor.cpp Source/PluginProcessor.h)
 target_compile_definitions(g1 PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
   G1_INTERNAL_SAMPLE_TYPE_FLOAT32=1 G1_MAX_POLYPHONY=256
