@@ -35,7 +35,7 @@ Current processor is a silent compile scaffold, not a playable piano. The proces
 - Added a 96-mode CUDA modal state integrator using an exact zero-order-hold state transition for under-, critically-, and over-damped oscillators. Each mode receives the sum of all 768 string bridge forces projected through a shared mode-shape matrix.
 - The same uploaded bridge-shape matrix projects global modal displacement back to every string bridge, so the coupling map is reciprocal in both directions.
 - Modal angular frequencies, damping, modal masses and bridge-shape coefficients must be supplied from a measured/calibrated instrument dataset. The engine deliberately supplies no guessed modal values.
-- The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. The MIDI renderer, hammer contact solver, waveguide time-step kernels, and asynchronous audio transport remain unfinished.
+- The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. MIDI voice allocation and asynchronous audio transport remain unfinished.
 
 ## Bidirectional string waveguide kernel checkpoint
 - Added a CUDA one-sample stepping kernel for 768 independent bidirectional delay-line strings.
@@ -67,3 +67,10 @@ Current processor is a silent compile scaffold, not a playable piano. The proces
 - The kernel is a first staggered reciprocal-coupling primitive, not yet a numerically validated piano model. Its sign convention, energy behavior, timestep sensitivity, and stability still require controlled reference tests.
 - The API performs synchronous host/device transfers and is diagnostic/offline only. It is not connected to JUCE `processBlock`; hammer-contact output is also not yet mapped into its excitation input.
 - No named-piano calibration dataset is currently present. Do not claim calibrated piano timbre or playable audio until measured string, hammer, bridge and soundboard parameters are integrated and validated.
+
+
+## Combined hammer-to-board diagnostic path
+- Added `stepHammerCoupledWaveguides`: per-string compression and compression velocity feed the nonlinear viscoelastic hammer contact kernel; contact force is converted to a displacement-wave excitation using the calibrated string characteristic impedance; the coupled string kernel then loads the single global soundboard and receives its projected bridge motion.
+- The force-to-wave conversion uses the ideal two-outgoing-wave endpoint relation `v = F/(2 Z)`, integrated over the diagnostic step. This is an explicit boundary approximation and still requires validation against a measured hammer/string contact experiment.
+- This closes the internal diagnostic signal path only. The API still performs synchronous host/device transfers under a mutex, accepts precomputed compression states rather than MIDI hammer trajectories, and is not realtime-safe or connected to JUCE `processBlock`.
+- The renderer remains silent by design until asynchronous GPU scheduling, MIDI voice/hammer kinematics, calibrated instrument datasets, and end-to-end audio validation are complete.
