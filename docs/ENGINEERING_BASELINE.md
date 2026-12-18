@@ -24,3 +24,9 @@ Digital waveguides for strings, nonlinear hammer/string interaction, bidirection
 Do not claim 256-voice dropout-free operation until measured on the actual GTX 1050 runner. Record sample rate, block size, CUDA kernel/transfer latency, callback deadline misses, dropout count and VRAM use.
 
 Current processor is a silent compile scaffold, not a playable piano. Physical-model synthesis and an enforcing VRAM allocator remain to be implemented.
+
+## Current implementation checkpoint
+- The CUDA backend enforces its configured VRAM budget for g1-owned allocations.
+- Explicit GPU activation allocates persistent FP32 waveguide buffers for 256 voices × 3 strings × 4096 samples in each travel direction, plus per-string hammer/bridge state.
+- A single 96-mode soundboard state is allocated globally and shared by the voice bank; it is not duplicated per MIDI note.
+- The current state allocation is infrastructure only: calibrated modal coefficients, bidirectional coupling kernels, hammer contact dynamics, and audio-callback rendering are not yet implemented. The processor intentionally remains silent rather than emitting a fake oscillator tone.
