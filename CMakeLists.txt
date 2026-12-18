@@ -31,7 +31,7 @@ juce_add_plugin(g1
   IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE COPY_PLUGIN_AFTER_BUILD FALSE)
 juce_generate_juce_header(g1)
-target_sources(g1 PRIVATE Source/PluginProcessor.cpp Source/PluginProcessor.h)
+target_sources(g1 PRIVATE Source/PluginProcessor.cpp Source/PluginProcessor.h Source/PianoScale.cpp Source/PianoScale.h)
 target_compile_definitions(g1 PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
   G1_INTERNAL_SAMPLE_TYPE_FLOAT32=1 G1_MAX_POLYPHONY=256
   G1_DEFAULT_VRAM_BUDGET_MB=768 G1_MAX_VRAM_BUDGET_MB=768)
