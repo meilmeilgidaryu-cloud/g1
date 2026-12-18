@@ -1,5 +1,6 @@
 #pragma once
 #include "MidiEventQueue.h"
+#include "VoiceStringLayout.h"
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
@@ -36,6 +37,8 @@ private:
         std::uint8_t note{};
         std::uint8_t channel{};
         float velocity{};
+        std::uint16_t firstStringLane{};
+        std::uint8_t activeStringCount{};
         bool active{};
         bool keyDown{};
     };
@@ -60,6 +63,8 @@ private:
         using g1::audio::MidiEventType;
         const auto type = static_cast<MidiEventType>(event.type);
         const auto channel = event.channel;
+        if (channel == 0 || channel > sustain.size())
+            return;
 
         if (type == MidiEventType::noteOn) {
             Voice* target = nullptr;
@@ -71,7 +76,15 @@ private:
             }
             if (target == nullptr)
                 target = &voices[0];
-            *target = {event.note, channel, event.value, true, true};
+
+            const auto slot = static_cast<std::uint32_t>(target - voices.data());
+            g1::physics::VoiceStringLayout layout{};
+            if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
+                *target = {};
+            } else {
+                *target = {event.note, channel, event.value, layout.firstStringLane,
+                           layout.activeStringCount, true, true};
+            }
         } else if (type == MidiEventType::noteOff) {
             for (auto& voice : voices) {
                 if (voice.active && voice.keyDown && voice.channel == channel &&
