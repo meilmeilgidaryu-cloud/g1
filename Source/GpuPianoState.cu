@@ -2,28 +2,109 @@
 #include "GpuBackend.h"
 #include <cuda_runtime.h>
 #include <cstdint>
+#include <cmath>
 #include <mutex>
 namespace {
-constexpr std::uint32_t voices=g1::gpu::maximumVoices, stringsPerVoice=3, delaySamples=4096, modes=96;
-constexpr std::uint64_t stringCount=static_cast<std::uint64_t>(voices)*stringsPerVoice;
-constexpr std::uint64_t waveSamples=stringCount*delaySamples;
-constexpr std::uint64_t floatCount=waveSamples*2u+stringCount*4u+modes*2u;
+constexpr std::uint32_t voices=g1::engine::maximumVoices;
+constexpr std::uint32_t stringsPerVoice=g1::engine::stringsPerVoice;
+constexpr std::uint32_t stringCount=voices*stringsPerVoice;
+constexpr std::uint32_t delaySamples=4096;
+constexpr std::uint32_t modes=g1::engine::sharedSoundboardModes;
+constexpr std::uint64_t waveSamples=static_cast<std::uint64_t>(stringCount)*delaySamples;
+constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCount;
+constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*5u
+    + static_cast<std::uint64_t>(modes)*5u + couplingCount;
 constexpr std::uint64_t allocationBytes=floatCount*sizeof(float);
-struct DeviceLayout { float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*soundboardPosition,*soundboardVelocity; };
-std::mutex stateMutex; void* stateBlock=nullptr; std::uint64_t stateBytes=0; DeviceLayout layout{};
+struct DeviceLayout {
+ float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce,*bridgeShape;
+ float *soundboardPosition,*soundboardVelocity,*modeOmega,*modeDamping,*modeMass;
+};
+std::mutex stateMutex;
+void* stateBlock=nullptr;
+std::uint64_t stateBytes=0;
+DeviceLayout layout{};
+bool calibrated=false;
+
+__global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
+ const float* damping,const float* mass,float* position,float* velocity,float dt)
+{
+ const unsigned m=blockIdx.x*blockDim.x+threadIdx.x;
+ if(m>=modes) return;
+ float generalizedForce=0.0f;
+ for(unsigned s=0;s<stringCount;++s) generalizedForce += shape[static_cast<std::uint64_t>(m)*stringCount+s]*forces[s];
+ const float acceleration=(generalizedForce-damping[m]*velocity[m]-omega[m]*omega[m]*position[m])/mass[m];
+ velocity[m] += dt*acceleration;
+ position[m] += dt*velocity[m];
+}
+__global__ void projectBoardToBridgeKernel(const float* shape,const float* modePosition,float* displacement)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ float value=0.0f;
+ for(unsigned m=0;m<modes;++m) value += shape[static_cast<std::uint64_t>(m)*stringCount+s]*modePosition[m];
+ displacement[s]=value;
+}
 }
 namespace g1::engine {
 bool initializeDeviceState() noexcept {
- const std::lock_guard<std::mutex> lock(stateMutex); if(stateBlock) return true;
- void* memory=nullptr; if(!gpu::allocateDeviceBytes(&memory,allocationBytes)) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(stateBlock) return true;
+ void* memory=nullptr;
+ if(!gpu::allocateDeviceBytes(&memory,allocationBytes)) return false;
  if(cudaMemset(memory,0,static_cast<std::size_t>(allocationBytes))!=cudaSuccess){gpu::freeDeviceBytes(memory);return false;}
  auto* p=static_cast<float*>(memory);
- layout.forward=p;p+=waveSamples; layout.backward=p;p+=waveSamples;
- layout.hammerCompression=p;p+=stringCount; layout.hammerVelocity=p;p+=stringCount;
- layout.bridgePosition=p;p+=stringCount; layout.bridgeVelocity=p;p+=stringCount;
- layout.soundboardPosition=p;p+=modes; layout.soundboardVelocity=p;
- stateBlock=memory;stateBytes=allocationBytes;return true;
+ layout.forward=p;p+=waveSamples;
+ layout.backward=p;p+=waveSamples;
+ layout.hammerCompression=p;p+=stringCount;
+ layout.hammerVelocity=p;p+=stringCount;
+ layout.bridgePosition=p;p+=stringCount;
+ layout.bridgeVelocity=p;p+=stringCount;
+ layout.bridgeForce=p;p+=stringCount;
+ layout.soundboardPosition=p;p+=modes;
+ layout.soundboardVelocity=p;p+=modes;
+ layout.modeOmega=p;p+=modes;
+ layout.modeDamping=p;p+=modes;
+ layout.modeMass=p;p+=modes;
+ layout.bridgeShape=p;
+ stateBlock=memory;stateBytes=allocationBytes;calibrated=false;
+ return true;
 }
-void shutdownDeviceState() noexcept { const std::lock_guard<std::mutex> lock(stateMutex); if(stateBlock)gpu::freeDeviceBytes(stateBlock);stateBlock=nullptr;stateBytes=0;layout={}; }
-StateInfo queryState() noexcept { const std::lock_guard<std::mutex> lock(stateMutex);return {stateBlock!=nullptr,stateBytes,voices,stringsPerVoice,modes}; }
+void shutdownDeviceState() noexcept {
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(stateBlock)gpu::freeDeviceBytes(stateBlock);
+ stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;
+}
+StateInfo queryState() noexcept {
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ return {stateBlock!=nullptr,stateBytes,voices,stringsPerVoice,modes};
+}
+bool uploadSoundboardCalibration(const SoundboardCalibration& c) noexcept {
+ if(!c.omegaRadPerSecond||!c.dampingPerSecond||!c.modalMassKg||!c.bridgeShape) return false;
+ for(unsigned m=0;m<modes;++m)
+  if(!std::isfinite(c.omegaRadPerSecond[m])||c.omegaRadPerSecond[m]<=0.0f||
+     !std::isfinite(c.dampingPerSecond[m])||c.dampingPerSecond[m]<0.0f||
+     !std::isfinite(c.modalMassKg[m])||c.modalMassKg[m]<=0.0f) return false;
+ for(std::uint64_t i=0;i<couplingCount;++i) if(!std::isfinite(c.bridgeShape[i])) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock) return false;
+ if(cudaMemcpy(layout.modeOmega,c.omegaRadPerSecond,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.modeDamping,c.dampingPerSecond,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.modeMass,c.modalMassKg,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.bridgeShape,c.bridgeShape,couplingCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess)
+    return false;
+ calibrated=true;
+ return true;
+}
+bool advanceSharedSoundboard(const float* forces,float* displacements,float dt) noexcept {
+ if(!forces||!displacements||!std::isfinite(dt)||dt<=0.0f) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock||!calibrated) return false;
+ if(cudaMemcpy(layout.bridgeForce,forces,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+ advanceModesKernel<<<1,128>>>(layout.bridgeForce,layout.bridgeShape,layout.modeOmega,
+   layout.modeDamping,layout.modeMass,layout.soundboardPosition,layout.soundboardVelocity,dt);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ projectBoardToBridgeKernel<<<(stringCount+127)/128,128>>>(layout.bridgeShape,layout.soundboardPosition,layout.bridgePosition);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ return cudaMemcpy(displacements,layout.bridgePosition,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
+}
 }
