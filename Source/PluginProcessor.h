@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <cstdint>
+#include "VoiceStringLayout.h"
 
 class G1AudioProcessor final : public juce::AudioProcessor
 {
@@ -39,7 +40,7 @@ private:
         float velocity = 0.0f;
         std::uint64_t age = 0;
         bool active = false;
-        bool keyDown = false;
+        bool keyDown = false;\n        std::uint16_t firstStringLane = 0;\n        std::uint8_t activeStringCount = 0;
     };
     std::array<VoiceSlot, 256> voiceSlots{};
     std::array<bool, 16> sustainPedal{};

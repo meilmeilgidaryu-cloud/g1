@@ -153,6 +153,9 @@ void G1AudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexc
     }
 
     if (message.isNoteOn()) {
+        g1::physics::VoiceStringLayout stringLayout{};
+        if (!g1::physics::makeVoiceStringLayout(0, message.getNoteNumber(), stringLayout))
+            return;
         VoiceSlot* selected = nullptr;
         // Prefer an unused slot, then the oldest released/sustained slot,
         // and only then steal the oldest physically held note.
@@ -171,6 +174,11 @@ void G1AudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexc
                     selected = &voice;
         }
         if (selected != nullptr) {
+            const auto slotIndex = static_cast<std::uint32_t>(selected - voiceSlots.data());
+            if (!g1::physics::makeVoiceStringLayout(slotIndex, message.getNoteNumber(), stringLayout))
+                return;
+            selected->firstStringLane = stringLayout.firstStringLane;
+            selected->activeStringCount = stringLayout.activeStringCount;
             selected->note = message.getNoteNumber();
             selected->channel = channel;
             selected->velocity = message.getFloatVelocity();

@@ -1,4 +1,5 @@
 #include "PianoScale.h"
+#include "VoiceStringLayout.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -38,6 +39,19 @@ int main() {
         }
     }
     if (findPianoScale(firstMidiNote - 1) || findPianoScale(lastMidiNote + 1)) return 6;
+    for (std::uint32_t slot = 0; slot < maximumVoiceSlots; ++slot) {
+        for (int note = firstMidiNote; note <= lastMidiNote; ++note) {
+            VoiceStringLayout layout{};
+            if (!makeVoiceStringLayout(slot, note, layout)) return 12;
+            if (layout.firstStringLane != slot * stringsPerVoiceSlot ||
+                layout.activeStringCount != findPianoScale(note)->stringsPerNote ||
+                layout.firstStringLane + layout.activeStringCount > maximumStringLanes) return 13;
+        }
+    }
+    VoiceStringLayout invalidLayout{};
+    if (makeVoiceStringLayout(maximumVoiceSlots, 60, invalidLayout) ||
+        makeVoiceStringLayout(0, 20, invalidLayout) ||
+        makeVoiceStringLayout(0, 109, invalidLayout)) return 14;
     StringScaleDerived invalid{};
     if (deriveStringScale(60, 192000.0, invalid)) return 7;
     if (deriveStringScale(20, 48000.0, invalid)) return 8;
