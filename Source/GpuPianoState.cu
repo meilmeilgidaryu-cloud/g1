@@ -196,7 +196,7 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
      // Distribute every mode across the resident grid. Each CTA contributes
      // only its disjoint string-lane partition; the 3 warps cover all 96 modes
      // in a loop so low-SM GPUs do not silently leave most modes uncomputed.
-     for(unsigned m=blockIdx.x*3u+warp;m<modes;m+=gridDim.x*3u) {
+     for(unsigned m=warp;m<modes;m+=3u) {
        float partial=0.0f;
        for(unsigned lane=blockIdx.x*32u+warpLane;lane<stringCount;lane+=gridDim.x*32u)
          partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
