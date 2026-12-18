@@ -38,35 +38,28 @@ public:
 private:
     void openLog()
     {
+        // Standalone: beside the g1 executable.
+        // VST3: beside the host executable, because the plugin is loaded
+        // into the host process and has no independent executable.
+        const auto executable = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        const auto directory = executable.getParentDirectory();
+        if (!directory.isDirectory())
+            return;
+
         const auto stamp = juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S");
-        const juce::File candidates[] = {
-            juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                .getChildFile("g1").getChildFile("logs"),
-            juce::File::getSpecialLocation(juce::File::tempDirectory)
-                .getChildFile("g1-logs"),
-            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                .getChildFile("g1").getChildFile("logs")
-        };
-
-        for (const auto& directory : candidates)
+        file = directory.getChildFile("g1-session-" + stamp + ".log");
+        stream = std::make_unique<juce::FileOutputStream>(file);
+        if (stream == nullptr || !stream->openedOk())
         {
-            const auto createResult = directory.createDirectory();
-            if (createResult.failed() && !directory.isDirectory())
-                continue;
-
-            const auto candidate = directory.getChildFile("g1-session-" + stamp + ".log");
-            auto output = std::make_unique<juce::FileOutputStream>(candidate);
-            if (output == nullptr || !output->openedOk())
-                continue;
-
-            file = candidate;
-            stream = std::move(output);
-            stream->writeText("g1 session log | " + juce::SystemStats::getOperatingSystemName()
-                                  + " | " + juce::Time::getCurrentTime().toISO8601(true)
-                                  + " | path=" + file.getFullPathName(), true, false, "\n");
-            stream->flush();
+            stream.reset();
+            file = {};
             return;
         }
+
+        stream->writeText("g1 session log | " + juce::SystemStats::getOperatingSystemName()
+                              + " | " + juce::Time::getCurrentTime().toISO8601(true)
+                              + " | path=" + file.getFullPathName(), true, false, "\n");
+        stream->flush();
     }
 
     static G1SessionLog& instance()
