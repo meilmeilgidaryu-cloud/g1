@@ -17,7 +17,9 @@ constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(s
 constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<std::uint64_t>(stringCount)*2u*sizeof(std::uint32_t);
 struct DeviceLayout {
  float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;
- float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;\n float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;\n float *hammerCompressionInput,*hammerVelocityInput,*hammerContactForce;
+ float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;
+ float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;
+ float *hammerCompressionInput,*hammerVelocityInput,*hammerContactForce;
  std::uint32_t *delayLength,*cursor;
  float *soundboardPosition,*soundboardVelocity,*modeOmega,*modeDamping,*modeMass;
 };
@@ -26,7 +28,8 @@ void* stateBlock=nullptr;
 std::uint64_t stateBytes=0;
 DeviceLayout layout{};
 bool calibrated=false;
-bool stringsCalibrated=false;\nbool hammerCalibrated=false;
+bool stringsCalibrated=false;
+bool hammerCalibrated=false;
 std::uint32_t stateUsers=0;
 
 __global__ void stepWaveguidesKernel(float* forward,float* backward,
