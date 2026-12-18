@@ -193,10 +193,12 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
    const unsigned warp=threadIdx.x>>5u;
    const unsigned warpLane=threadIdx.x&31u;
    if(warp<3u) {
-     const unsigned m=blockIdx.x*3u+warp;
-     if(m<modes) {
+     // Distribute every mode across the resident grid. Each CTA contributes
+     // only its disjoint string-lane partition; the 3 warps cover all 96 modes
+     // in a loop so low-SM GPUs do not silently leave most modes uncomputed.
+     for(unsigned m=blockIdx.x*3u+warp;m<modes;m+=gridDim.x*3u) {
        float partial=0.0f;
-       for(unsigned lane=warpLane;lane<stringCount;lane+=32u)
+       for(unsigned lane=blockIdx.x*32u+warpLane;lane<stringCount;lane+=gridDim.x*32u)
          partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
        for(unsigned offset=16u;offset>0u;offset>>=1u)
          partial+=__shfl_down_sync(0xffffffffu,partial,offset);
@@ -204,7 +206,6 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
          p.modeForcePartials[static_cast<std::uint64_t>(blockIdx.x)*modes+m]=partial;
      }
    }
-   grid.sync();
    grid.sync();
    if(globalThread<modes) {
      const unsigned m=globalThread;
