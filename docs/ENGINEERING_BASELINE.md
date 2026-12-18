@@ -22,7 +22,7 @@ JUCE VST3 + Standalone; WASAPI standalone I/O; CUDA backend for GTX 1050.
 Digital waveguides for strings, nonlinear hammer/string interaction, bidirectional bridge coupling, one globally shared soundboard state for all notes. Start with a hybrid modal soundboard; add FDTD only where measured accuracy justifies the GTX 1050 cost.
 
 ## Validation
-Do not claim 768-voice dropout-free operation until measured on the actual GTX 1050 runner. Record sample rate, block size, CUDA kernel/transfer latency, callback deadline misses, dropout count and VRAM use.
+Do not claim 256-voice dropout-free operation until measured on the actual GTX 1050 runner. Record sample rate, block size, CUDA kernel/transfer latency, callback deadline misses, dropout count and VRAM use.
 
 Current processor is a silent compile scaffold, not a playable piano. The processor intentionally remains silent. A complete physical-model renderer, MIDI voice allocation, and realtime-safe audio transport remain to be implemented.
 
