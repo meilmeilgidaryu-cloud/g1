@@ -9,7 +9,8 @@
 **Every internal audio and physical-model state is FP32.** This includes string wave/delay state, hammer contact, bridge state, global soundboard modes/FDTD state, GPU intermediates, mixing and accumulation. Do not use FP16/BF16/FP64 as internal substitute precision. Convert to 16/24-bit only at the final PCM output boundary. Use C++ float/CUDA float and MSVC /fp:precise.
 
 ## Runtime budgets
-- 512-voice target polyphony.
+- 256-voice fixed target polyphony.
+- Sample-rate target: 44.1 / 48 / 96 kHz only; 96 kHz is the maximum. Standalone selection controls are not yet implemented.
 - Hard VRAM ceiling: 512 MiB. UI exposes 256 MiB and 512 MiB budgets; no configuration may exceed 512 MiB.
 - No CUDA context or VRAM allocation during app/plugin startup.
 - Explicit activation initializes CUDA; deactivation releases GPU resources.

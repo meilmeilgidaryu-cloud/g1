@@ -33,7 +33,7 @@ juce_add_plugin(g1
 juce_generate_juce_header(g1)
 target_sources(g1 PRIVATE Source/PluginProcessor.cpp Source/PluginProcessor.h)
 target_compile_definitions(g1 PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
-  G1_INTERNAL_SAMPLE_TYPE_FLOAT32=1 G1_MAX_POLYPHONY=512
+  G1_INTERNAL_SAMPLE_TYPE_FLOAT32=1 G1_MAX_POLYPHONY=256
   G1_DEFAULT_VRAM_BUDGET_MB=512 G1_MAX_VRAM_BUDGET_MB=512)
 target_link_libraries(g1 PRIVATE juce::juce_audio_utils juce::juce_audio_processors
   juce::juce_dsp juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
