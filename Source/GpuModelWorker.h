@@ -124,6 +124,9 @@ private:
                      std::uint32_t frames) noexcept
     {
         if (frames == 0 || frames > g1::engine::maximumRenderBlockFrames) return;
+        // MIDI may arrive before the user initializes the CUDA backend.
+        // Do not issue a doomed render or count it as a synthesis failure.
+        if (!g1::engine::queryState().allocated) return;
         constexpr std::uint32_t lanes = g1::engine::maximumVoices * g1::engine::stringsPerVoice;
         const auto activeElements = static_cast<std::size_t>(frames) * lanes;
         std::fill_n(compressionFrames.data(), activeElements, 0.0f);
@@ -222,9 +225,14 @@ private:
             const auto slot = static_cast<std::uint32_t>(target - voices.data());
             // Configure the note's three reserved GPU string lanes on this worker thread.
             // The audio callback never enters CUDA or takes the model-state mutex.
-            if (g1::engine::queryState().allocated)
-                g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note),
-                    sampleRate.load(std::memory_order_relaxed));
+            // A voice must not become active unless its physical string lanes
+            // were configured successfully on the CUDA worker thread.
+            if (!g1::engine::queryState().allocated ||
+                !g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note),
+                    sampleRate.load(std::memory_order_relaxed))) {
+                *target = {};
+                return;
+            }
             g1::physics::VoiceStringLayout layout{};
             if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
                 *target = {};
