@@ -150,7 +150,7 @@ struct RenderKernelParams {
  float* bridgeForce; float* contactForceDiagnostic; float* pickup;
  const float* shape; const float* omega; const float* damping; const float* mass;
  float* modePosition; float* modeVelocity; float* output; float* blockSums;
- std::uint32_t frameCount; std::uint32_t gridBlocks; float dt;
+ std::uint32_t frameCount; std::uint32_t gridBlocks; float dt; float outputNormalization;
 };
 
 __global__ void renderCoupledBlockKernel(RenderKernelParams p)
@@ -236,7 +236,7 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
    if(globalThread==0u) {
      float sum=0.0f;
      for(unsigned block=0;block<p.gridBlocks;++block) sum+=p.blockSums[block];
-     p.output[frame]=sum*rsqrtf(static_cast<float>(stringCount));
+     p.output[frame]=sum*p.outputNormalization;
    }
    grid.sync();
  }
@@ -654,9 +654,10 @@ bool stepHammerCoupledWaveguides(const float* compression,const float* compressi
 }
 bool renderCoupledBlock(const float* compressionFrames,const float* velocityFrames,
                         float* monoOutput,std::uint32_t frameCount,float dtSeconds,
-                        RenderDiagnostics* diagnostics) noexcept {
+                        float outputNormalization,RenderDiagnostics* diagnostics) noexcept {
  if(!compressionFrames||!velocityFrames||!monoOutput||frameCount==0u||
-    frameCount>maximumRenderBlockFrames||!std::isfinite(dtSeconds)||dtSeconds<=0.0f)
+    frameCount>maximumRenderBlockFrames||!std::isfinite(dtSeconds)||dtSeconds<=0.0f||
+    !std::isfinite(outputNormalization)||outputNormalization<=0.0f)
    return false;
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock||!stringsCalibrated||!calibrated||!hammerCalibrated) return false;
@@ -679,7 +680,7 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
    layout.forward,layout.backward,layout.delayLength,layout.cursor,
    layout.bridgeForce,layout.hammerContactForce,layout.pickupOutput,layout.bridgeShape,
    layout.modeOmega,layout.modeDamping,layout.modeMass,layout.soundboardPosition,
-   layout.soundboardVelocity,layout.renderOutput,layout.renderBlockSums,frameCount,gridBlocks,dtSeconds
+   layout.soundboardVelocity,layout.renderOutput,layout.renderBlockSums,frameCount,gridBlocks,dtSeconds,outputNormalization
  };
  void* kernelArgs[]={&params};
  if(cudaLaunchCooperativeKernel(reinterpret_cast<void*>(renderCoupledBlockKernel),
