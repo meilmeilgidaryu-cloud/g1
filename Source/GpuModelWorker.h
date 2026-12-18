@@ -21,7 +21,14 @@ public:
 
     ~G1GpuModelWorker() override
     {
-        stopThread(2000);
+        stopAndJoin();
+    }
+
+    // Must be called before CUDA state teardown: the worker may be inside a
+    // lane-configuration call while the processor is being destroyed.
+    void stopAndJoin() noexcept
+    {
+        stopThread(-1);
     }
 
     std::uint32_t activeVoiceCount() const noexcept

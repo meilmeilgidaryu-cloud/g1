@@ -99,6 +99,8 @@ private:
 
 G1AudioProcessor::~G1AudioProcessor()
 {
+    // Stop the model thread before releasing any CUDA allocations/context.
+    modelWorker.stopAndJoin();
 #if G1_HAS_CUDA
     if (gpuResourcesAcquired) {
         g1::engine::shutdownDeviceState();
