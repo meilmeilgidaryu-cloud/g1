@@ -171,11 +171,20 @@ private:
             }
             for (const auto& voice : voices) {
                 if (!voice.active || !voice.hammerActive) continue;
-                constexpr float contactSeconds = 0.0025f;
+                constexpr float attackSeconds = 0.00035f;
+                constexpr float releaseSeconds = 0.0025f;
                 const float t = static_cast<float>(voice.hammerAge) / sr;
                 if (t >= 0.015f) continue;
-                const float x = voice.hammerPeak * std::exp(-t / contactSeconds);
-                const float v = -x / contactSeconds;
+                // A hammer strike must have a rising compression phase before
+                // release. Starting at peak compression with negative velocity
+                // made the Kelvin-Voigt term oppose the spring force immediately,
+                // often clamping the contact force to zero.
+                const float attack = std::exp(-t / attackSeconds);
+                const float release = std::exp(-t / releaseSeconds);
+                const float compressionShape = (1.0f - attack) * release;
+                const float x = voice.hammerPeak * compressionShape;
+                const float v = voice.hammerPeak * release *
+                    (attack / attackSeconds - (1.0f - attack) / releaseSeconds);
                 for (std::uint32_t string = 0; string < voice.activeStringCount; ++string) {
                     const auto lane = static_cast<std::uint32_t>(voice.firstStringLane) + string;
                     const auto index = static_cast<std::size_t>(frame) * lanes + lane;
@@ -235,11 +244,15 @@ private:
                 + " boardDisplacementMax=" + juce::String(renderDiagnostics.maxSoundboardDisplacement, 12)
                 + " activeVoices=" + juce::String(activeVoices.load(std::memory_order_relaxed)));
         }
-        if (writeAudio(outputFrames.data(), frames))
-            renderedBlocks.fetch_add(1, std::memory_order_relaxed);
-        else {
-            const auto overflows = outputOverflows.fetch_add(1, std::memory_order_relaxed) + 1;
-            G1SessionLog::write("Audio output ring overflow; count=" + juce::String(static_cast<juce::int64>(overflows)));
+        // Do not publish stale audio after the host has begun tearing down
+        // the processor; the consumer may already have stopped draining the ring.
+        if (!threadShouldExit()) {
+            if (writeAudio(outputFrames.data(), frames))
+                renderedBlocks.fetch_add(1, std::memory_order_relaxed);
+            else {
+                const auto overflows = outputOverflows.fetch_add(1, std::memory_order_relaxed) + 1;
+                G1SessionLog::write("Audio output ring overflow; count=" + juce::String(static_cast<juce::int64>(overflows)));
+            }
         }
         const auto blockNumber = renderedBlocks.load(std::memory_order_relaxed);
         auto previous = lastDiagnosticBlock.load(std::memory_order_relaxed);
