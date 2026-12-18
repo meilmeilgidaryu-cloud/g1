@@ -42,6 +42,11 @@ if(CMAKE_CUDA_COMPILER)
   target_include_directories(g1_cuda_backend PUBLIC Source)
   target_link_libraries(g1_cuda_backend PUBLIC CUDA::cudart)
   set_target_properties(g1_cuda_backend PROPERTIES CUDA_ARCHITECTURES ${G1_CUDA_ARCHITECTURES} POSITION_INDEPENDENT_CODE ON)
+  if(MSVC)
+    target_compile_options(g1_cuda_backend PRIVATE
+      $<$<COMPILE_LANGUAGE:CUDA>:-Wno-deprecated-gpu-targets>
+      $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/wd4819>)
+  endif()
   target_compile_definitions(g1 PRIVATE G1_HAS_CUDA=1)
   target_link_libraries(g1 PRIVATE g1_cuda_backend CUDA::cudart)
 else()
