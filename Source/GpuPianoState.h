@@ -36,7 +36,10 @@ StateInfo queryState() noexcept;
 // Calibration is mandatory before advancing the soundboard. bridgeShape is
 // the reciprocal projection used for both string-to-board and board-to-string coupling.
 bool uploadSoundboardCalibration(const SoundboardCalibration& calibration) noexcept;
-bool uploadStringCalibration(const StringCalibration& calibration) noexcept;\nbool uploadHammerCalibration(const HammerCalibration& calibration) noexcept;\n// Offline/diagnostic synchronous step; compression is nonnegative and dt is seconds.\nbool stepHammerContact(const float* compression, const float* compressionVelocity, float* contactForce, float dtSeconds) noexcept;
+bool uploadStringCalibration(const StringCalibration& calibration) noexcept;
+bool uploadHammerCalibration(const HammerCalibration& calibration) noexcept;
+// Offline/diagnostic synchronous step; compression is nonnegative and dt is seconds.
+bool stepHammerContact(const float* compression, const float* compressionVelocity, float* contactForce, float dtSeconds) noexcept;
 bool stepStringWaveguides(const float* hammerExcitation, const float* bridgeExcitation, float* bridgeTravelingWave) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
