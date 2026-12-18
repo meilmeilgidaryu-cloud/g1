@@ -9,9 +9,9 @@
 **Every internal audio and physical-model state is FP32.** This includes string wave/delay state, hammer contact, bridge state, global soundboard modes/FDTD state, GPU intermediates, mixing and accumulation. Do not use FP16/BF16/FP64 as internal substitute precision. Convert to 16/24-bit only at the final PCM output boundary. Use C++ float/CUDA float and MSVC /fp:precise.
 
 ## Runtime budgets
-- 768-voice fixed target polyphony.
+- 256-voice fixed target polyphony.
 - Sample-rate target: 44.1 / 48 / 96 kHz only; 96 kHz is the maximum. Standalone selection controls are not yet implemented.
-- Hard VRAM ceiling: 1.5 GiB (1536 MiB). UI exposes 512 MiB, 1 GiB and 1.5 GiB budgets; no configuration may exceed 1536 MiB.
+- Hard VRAM ceiling: 768 MiB. UI exposes 256 MiB, 512 MiB and 768 MiB budgets; no configuration may exceed 768 MiB.
 - No CUDA context or VRAM allocation during app/plugin startup.
 - Explicit activation initializes CUDA; deactivation releases GPU resources.
 - Audio callback must never block waiting for CUDA.
@@ -28,7 +28,7 @@ Current processor is a silent compile scaffold, not a playable piano. The proces
 
 ## Current implementation checkpoint
 - The CUDA backend enforces its configured VRAM budget for g1-owned allocations.
-- Explicit GPU activation allocates persistent FP32 waveguide buffers for 768 voices × 3 strings × 4096 samples in each travel direction, plus per-string hammer/bridge state.
+- Explicit GPU activation allocates persistent FP32 waveguide buffers for 256 voices × 3 strings × 4096 samples in each travel direction, plus per-string hammer/bridge state.
 - A single 96-mode soundboard state is allocated globally and shared by the voice bank; it is not duplicated per MIDI note.
 - The current state allocation is infrastructure only: calibrated modal coefficients, hammer contact dynamics, and audio-callback rendering are not yet implemented. The processor intentionally remains silent rather than emitting a fake oscillator tone.
 

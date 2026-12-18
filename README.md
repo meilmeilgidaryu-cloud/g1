@@ -5,10 +5,10 @@ Windows x64 JUCE VST3 + Standalone. Baseline GPU: NVIDIA GTX 1050 (Pascal SM 6.1
 - **Internal precision: FP32 only** for every audio and physical-model state.
 - 16/24-bit conversion is output-only.
 - Supported sample-rate targets: 44.1 / 48 / 96 kHz (96 kHz maximum; selectable standalone controls are not yet implemented).
-- 768-voice fixed target polyphony.
+- 256-voice fixed target polyphony.
 - CUDA target sm_61; CUDA toolkit compatible with the configured MSVC 2022 v143 runner.
 - Lazy GPU initialization: no CUDA context/VRAM allocation at startup.
-- VRAM budget: 1.5 GiB hard maximum (512 MiB / 1 GiB / 1.5 GiB selectable budgets).
+- VRAM budget: 768 MiB hard maximum (256 / 512 / 768 MiB selectable budgets).
 - JUCE Standalone and VST3; WASAPI for standalone I/O.
 
 See [docs/ENGINEERING_BASELINE.md](docs/ENGINEERING_BASELINE.md).

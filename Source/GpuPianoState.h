@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 namespace g1::engine {
-inline constexpr std::uint32_t maximumVoices = 768;
+inline constexpr std::uint32_t maximumVoices = 256;
 inline constexpr std::uint32_t stringsPerVoice = 3;
 inline constexpr std::uint32_t sharedSoundboardModes = 96;
 struct StateInfo { bool allocated{}; std::uint64_t bytes{}; std::uint32_t voices{}, stringsPerVoice{}, soundboardModes{}; };
@@ -26,7 +26,7 @@ struct SoundboardCalibration {
     // Arrays contain measured/calibrated values in SI units, mode-major:
     // omegaRadPerSecond[96], viscousDampingRatePerSecond[96] (coefficient in
     // x'' + dampingRate*x' + omega^2*x = force/mass), modalMassKg[96],
-    // bridgeShape[96 * 768]. No default/fabricated coefficients are supplied.
+    // bridgeShape[96 * 256]. No default/fabricated coefficients are supplied.
     const float* omegaRadPerSecond{};
     const float* dampingPerSecond{}; // viscous damping rate, s^-1
     const float* modalMassKg{};
