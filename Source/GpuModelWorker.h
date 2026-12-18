@@ -228,6 +228,7 @@ private:
         const auto soundingVoiceCount = std::max(1u, activeVoices.load(std::memory_order_relaxed));
         const float outputNormalization = 1.0f / std::sqrt(
             static_cast<float>(soundingVoiceCount * g1::engine::stringsPerVoice));
+        const auto renderStart = std::chrono::steady_clock::now();
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
                                             outputFrames.data(), frames, 1.0f / sr, outputNormalization,
