@@ -144,7 +144,7 @@ __global__ void renderCoupledBlockKernel(
  const float* bridgeImpedance,const float* hammerReflection,const float* bridgeReflection,
  float* bridgePosition,float* bridgeVelocity,float* previousIncident,
  float* forward,float* backward,const std::uint32_t* delayLength,std::uint32_t* cursor,
- float* bridgeForce,float* pickup,const float* shape,const float* omega,
+ float* bridgeForce,float* contactForceDiagnostic,float* pickup,const float* shape,const float* omega,
  const float* damping,const float* mass,float* modePosition,float* modeVelocity,
  float* output,std::uint32_t frameCount,float dt)
 {
@@ -157,6 +157,7 @@ __global__ void renderCoupledBlockKernel(
    q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
    q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
    const float contact=fmaxf(0.0f,k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s]);
+   contactForceDiagnostic[s]=contact;
    const float excitation=contact*dt/(2.0f*bridgeImpedance[s]);
    const std::uint32_t index=cursor[s];
    const std::uint64_t base=static_cast<std::uint64_t>(s)*delaySamples;
@@ -634,7 +635,8 @@ bool stepHammerCoupledWaveguides(const float* compression,const float* compressi
  return cudaMemcpy(bridgeTravelingWave,layout.pickupOutput,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
 }
 bool renderCoupledBlock(const float* compressionFrames,const float* velocityFrames,
-                        float* monoOutput,std::uint32_t frameCount,float dtSeconds) noexcept {
+                        float* monoOutput,std::uint32_t frameCount,float dtSeconds,
+                        RenderDiagnostics* diagnostics) noexcept {
  if(!compressionFrames||!velocityFrames||!monoOutput||frameCount==0u||
     frameCount>maximumRenderBlockFrames||!std::isfinite(dtSeconds)||dtSeconds<=0.0f)
    return false;
@@ -651,12 +653,29 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
    layout.bridgeImpedance,layout.hammerReflection,layout.bridgeReflection,
    layout.bridgePosition,layout.bridgeVelocity,layout.bridgeIncidentPrevious,
    layout.forward,layout.backward,layout.delayLength,layout.cursor,
-   layout.bridgeForce,layout.pickupOutput,layout.bridgeShape,layout.modeOmega,
+   layout.bridgeForce,layout.hammerContactForce,layout.pickupOutput,layout.bridgeShape,layout.modeOmega,
    layout.modeDamping,layout.modeMass,layout.soundboardPosition,layout.soundboardVelocity,
    layout.renderOutput,frameCount,dtSeconds);
  if(cudaGetLastError()!=cudaSuccess) return false;
  // One persistent block advances all 768 strings and the shared 96-mode board
  // across the entire audio block, avoiding thousands of per-sample launches.
+ if (diagnostics != nullptr) {
+   std::array<float,stringCount> contact{}, pickup{}, reaction{};
+   std::array<float,modes> board{};
+   if (cudaMemcpy(contact.data(),layout.hammerContactForce,stringCount*sizeof(float),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+       cudaMemcpy(pickup.data(),layout.pickupOutput,stringCount*sizeof(float),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+       cudaMemcpy(reaction.data(),layout.bridgeForce,stringCount*sizeof(float),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+       cudaMemcpy(board.data(),layout.soundboardPosition,modes*sizeof(float),cudaMemcpyDeviceToHost)!=cudaSuccess)
+     return false;
+   diagnostics->maxHammerContactForce=0.0f;
+   diagnostics->maxStringPickup=0.0f;
+   diagnostics->maxBridgeReactionForce=0.0f;
+   diagnostics->maxSoundboardDisplacement=0.0f;
+   for (const auto value : contact) diagnostics->maxHammerContactForce=std::max(diagnostics->maxHammerContactForce,std::abs(value));
+   for (const auto value : pickup) diagnostics->maxStringPickup=std::max(diagnostics->maxStringPickup,std::abs(value));
+   for (const auto value : reaction) diagnostics->maxBridgeReactionForce=std::max(diagnostics->maxBridgeReactionForce,std::abs(value));
+   for (const auto value : board) diagnostics->maxSoundboardDisplacement=std::max(diagnostics->maxSoundboardDisplacement,std::abs(value));
+ }
  return cudaMemcpy(monoOutput,layout.renderOutput,
    static_cast<std::size_t>(frameCount)*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
 }
