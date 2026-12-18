@@ -15,10 +15,7 @@ public:
         addAndMakeVisible(title);
 
         budgetSelector.addItem("256 MiB", 256);
-        budgetSelector.addItem("512 MiB", 512);
-        budgetSelector.addItem("768 MiB (default)", 768);
-        budgetSelector.addItem("1024 MiB", 1024);
-        budgetSelector.addItem("1536 MiB (maximum)", 1536);
+        budgetSelector.addItem("512 MiB (maximum)", 512);
         budgetSelector.setSelectedId(static_cast<int>(g1::gpu::defaultBudgetMiB));
         addAndMakeVisible(budgetSelector);
 
