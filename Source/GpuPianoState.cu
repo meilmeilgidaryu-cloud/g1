@@ -137,6 +137,92 @@ __global__ void stepHammerAndCoupledWaveguidesKernel(
  const std::uint32_t next=index+1u;
  cursor[s]=(next>=delayLength[s])?0u:next;
 }
+__global__ void renderCoupledBlockKernel(
+ const float* compressionFrames,const float* velocityFrames,
+ float* q1,float* q2,const float* k1,const float* k3,const float* c0,
+ const float* km1,const float* tau1,const float* km2,const float* tau2,
+ const float* bridgeImpedance,const float* hammerReflection,const float* bridgeReflection,
+ float* bridgePosition,float* bridgeVelocity,float* previousIncident,
+ float* forward,float* backward,const std::uint32_t* delayLength,std::uint32_t* cursor,
+ float* bridgeForce,float* pickup,const float* shape,const float* omega,
+ const float* damping,const float* mass,float* modePosition,float* modeVelocity,
+ float* output,std::uint32_t frameCount,float dt)
+{
+ const unsigned s=threadIdx.x;
+ __shared__ float reduction[stringCount];
+ for(std::uint32_t frame=0;frame<frameCount;++frame) {
+   const std::uint64_t inputOffset=static_cast<std::uint64_t>(frame)*stringCount+s;
+   const float x=compressionFrames[inputOffset], v=velocityFrames[inputOffset];
+   const float a1=expf(-dt/tau1[s]), a2=expf(-dt/tau2[s]);
+   q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
+   q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
+   const float contact=fmaxf(0.0f,k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s]);
+   const float excitation=contact*dt/(2.0f*bridgeImpedance[s]);
+   const std::uint32_t index=cursor[s];
+   const std::uint64_t base=static_cast<std::uint64_t>(s)*delaySamples;
+   const float incident=forward[base+index];
+   const float reflected=backward[base+index];
+   const float incidentVelocity=(incident-previousIncident[s])/dt;
+   previousIncident[s]=incident;
+   pickup[s]=incident+reflected;
+   const float reflection=bridgeReflection[s];
+   backward[base+index]=reflection*incident+(1.0f-reflection)*bridgePosition[s];
+   forward[base+index]=hammerReflection[s]*reflected+excitation;
+   bridgeForce[s]=(1.0f-reflection)*bridgeImpedance[s]*(incidentVelocity-bridgeVelocity[s]);
+   const std::uint32_t next=index+1u;
+   cursor[s]=(next>=delayLength[s])?0u:next;
+   __syncthreads();
+
+   if(s<modes) {
+     float generalizedForce=0.0f;
+     for(unsigned lane=0;lane<stringCount;++lane)
+       generalizedForce+=shape[static_cast<std::uint64_t>(s)*stringCount+lane]*bridgeForce[lane];
+     const float w=omega[s], alpha=0.5f*damping[s], w2=w*w, q=w2-alpha*alpha;
+     const float equilibrium=generalizedForce/(mass[s]*w2);
+     const float y=modePosition[s]-equilibrium, mv=modeVelocity[s];
+     float A,B,C,D;
+     if(q>1.0e-12f) {
+       const float beta=sqrtf(q), phase=beta*dt, decay=expf(-alpha*dt);
+       const float S=decay*sinf(phase)/beta, T=decay*cosf(phase);
+       A=T+alpha*S; B=S; C=-w2*S; D=T-alpha*S;
+     } else if(q< -1.0e-12f) {
+       const float gamma=sqrtf(-q), e1=expf((-alpha+gamma)*dt), e2=expf((-alpha-gamma)*dt);
+       B=(e1-e2)/(2.0f*gamma);
+       A=0.5f*((1.0f+alpha/gamma)*e1+(1.0f-alpha/gamma)*e2);
+       D=0.5f*((1.0f-alpha/gamma)*e1+(1.0f+alpha/gamma)*e2);
+       C=-w2*B;
+     } else {
+       const float decay=expf(-alpha*dt);
+       B=dt*decay; A=decay*(1.0f+alpha*dt);
+       C=-w2*B; D=decay*(1.0f-alpha*dt);
+     }
+     modePosition[s]=equilibrium+A*y+B*mv;
+     modeVelocity[s]=C*y+D*mv;
+   }
+   __syncthreads();
+
+   float boardPosition=0.0f, boardVelocity=0.0f;
+   for(unsigned m=0;m<modes;++m) {
+     const float coupling=shape[static_cast<std::uint64_t>(m)*stringCount+s];
+     boardPosition+=coupling*modePosition[m];
+     boardVelocity+=coupling*modeVelocity[m];
+   }
+   bridgePosition[s]=boardPosition;
+   bridgeVelocity[s]=boardVelocity;
+   reduction[s]=pickup[s];
+   __syncthreads();
+   unsigned active=stringCount;
+   while(active>1u) {
+     const unsigned half=(active+1u)/2u;
+     if(s<active/2u) reduction[s]+=reduction[s+half];
+     __syncthreads();
+     active=half;
+   }
+   if(s==0u) output[frame]=reduction[0]*rsqrtf(static_cast<float>(stringCount));
+   __syncthreads();
+ }
+}
+
 __global__ void configureVoiceLanesKernel(
  float* forward,float* backward,std::uint32_t* delayLength,std::uint32_t* cursor,
  float* hammerReflection,float* bridgeReflection,float* bridgeImpedance,
@@ -558,28 +644,19 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  if(cudaMemcpy(layout.renderCompressionFrames,compressionFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.renderVelocityFrames,velocityFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess)
    return false;
- const dim3 stringGrid((stringCount+127u)/128u);
- for(std::uint32_t frame=0;frame<frameCount;++frame) {
-   const auto offset=static_cast<std::uint64_t>(frame)*stringCount;
-   stepHammerAndCoupledWaveguidesKernel<<<stringGrid,128>>>(
-     layout.renderCompressionFrames+offset,layout.renderVelocityFrames+offset,
-     layout.hammerQ1,layout.hammerQ2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
-     layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
-     layout.bridgeImpedance,layout.hammerReflection,layout.bridgeReflection,
-     layout.bridgePosition,layout.bridgeVelocity,layout.bridgeIncidentPrevious,
-     layout.forward,layout.backward,layout.delayLength,layout.cursor,
-     layout.bridgeForce,layout.pickupOutput,dtSeconds);
-   if(cudaGetLastError()!=cudaSuccess) return false;
-   advanceModesKernel<<<1,128>>>(layout.bridgeForce,layout.bridgeShape,layout.modeOmega,
-     layout.modeDamping,layout.modeMass,layout.soundboardPosition,
-     layout.soundboardVelocity,dtSeconds);
-   if(cudaGetLastError()!=cudaSuccess) return false;
-   projectBoardAndMixKernel<<<1,stringCount>>>(layout.bridgeShape,
-     layout.soundboardPosition,layout.soundboardVelocity,layout.bridgePosition,
-     layout.bridgeVelocity,layout.pickupOutput,layout.renderOutput+frame);
-   if(cudaGetLastError()!=cudaSuccess) return false;
- }
- // A single block transfer; CUDA synchronization and this copy are worker-thread only.
+ renderCoupledBlockKernel<<<1,stringCount>>>(
+   layout.renderCompressionFrames,layout.renderVelocityFrames,
+   layout.hammerQ1,layout.hammerQ2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
+   layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
+   layout.bridgeImpedance,layout.hammerReflection,layout.bridgeReflection,
+   layout.bridgePosition,layout.bridgeVelocity,layout.bridgeIncidentPrevious,
+   layout.forward,layout.backward,layout.delayLength,layout.cursor,
+   layout.bridgeForce,layout.pickupOutput,layout.bridgeShape,layout.modeOmega,
+   layout.modeDamping,layout.modeMass,layout.soundboardPosition,layout.soundboardVelocity,
+   layout.renderOutput,frameCount,dtSeconds);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ // One persistent block advances all 768 strings and the shared 96-mode board
+ // across the entire audio block, avoiding thousands of per-sample launches.
  return cudaMemcpy(monoOutput,layout.renderOutput,
    static_cast<std::size_t>(frameCount)*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
 }
