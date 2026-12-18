@@ -352,6 +352,14 @@ bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sam
       cudaMemset(layout.hammerQ1+offset,0,sizeof(float))!=cudaSuccess||
       cudaMemset(layout.hammerQ2+offset,0,sizeof(float))!=cudaSuccess||
       cudaMemset(layout.cursor+offset,0,sizeof(std::uint32_t))!=cudaSuccess||
+      cudaMemset(layout.bridgeIncidentPrevious+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.hammerExcitation+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.bridgeExcitation+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.bridgeForce+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.pickupOutput+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.hammerCompressionInput+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.hammerVelocityInput+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.hammerContactForce+offset,0,sizeof(float))!=cudaSuccess||
       cudaMemset(layout.forward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess||
       cudaMemset(layout.backward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess)
       return false;
