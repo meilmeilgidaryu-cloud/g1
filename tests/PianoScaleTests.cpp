@@ -1,5 +1,6 @@
 #include "PianoScale.h"
 #include "VoiceStringLayout.h"
+#include "MidiEventQueue.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -55,6 +56,31 @@ int main() {
     StringScaleDerived invalid{};
     if (deriveStringScale(60, 192000.0, invalid)) return 7;
     if (deriveStringScale(20, 48000.0, invalid)) return 8;
-    std::cout << "Validated 88 notes at 44.1/48/96 kHz; rejected 192 kHz and out-of-range MIDI.\n";
+
+    // Fixed-capacity SPSC MIDI transport: empty, full, FIFO, and slot reuse.
+    {
+        g1::audio::RealtimeMidiQueue queue;
+        g1::audio::MidiEvent event{};
+        if (queue.tryPop(event)) return 15;
+        for (std::size_t i = 0; i < g1::audio::midiQueueCapacity; ++i) {
+            g1::audio::MidiEvent pushed{};
+            pushed.sampleOffset = static_cast<std::uint32_t>(i);
+            pushed.note = static_cast<std::uint8_t>(i % 128);
+            if (!queue.tryPush(pushed)) return 16;
+        }
+        if (queue.tryPush({})) return 17;
+        for (std::size_t i = 0; i < g1::audio::midiQueueCapacity; ++i) {
+            if (!queue.tryPop(event) || event.sampleOffset != i ||
+                event.note != static_cast<std::uint8_t>(i % 128)) return 18;
+        }
+        if (queue.tryPop(event)) return 19;
+        for (std::uint32_t i = 0; i < 3u * g1::audio::midiQueueCapacity; ++i) {
+            g1::audio::MidiEvent pushed{};
+            pushed.sampleOffset = i;
+            if (!queue.tryPush(pushed) || !queue.tryPop(event) ||
+                event.sampleOffset != i) return 20;
+        }
+    }
+    std::cout << "Validated MIDI queue and 88 notes at 44.1/48/96 kHz; rejected 192 kHz and out-of-range MIDI.\n";
     return 0;
 }
