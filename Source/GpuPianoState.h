@@ -63,6 +63,9 @@ struct RenderDiagnostics {
     float maxStringPickup{};
     float maxBridgeReactionForce{};
     float maxSoundboardDisplacement{};
+    float hostToDeviceMicros{};
+    float kernelMicros{};
+    float deviceToHostMicros{};
 };
 bool renderCoupledBlock(const float* hammerCompressionFrames, const float* hammerVelocityFrames,
                         float* monoOutput, std::uint32_t frameCount, float dtSeconds,
