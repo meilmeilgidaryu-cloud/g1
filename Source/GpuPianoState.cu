@@ -60,26 +60,36 @@ __global__ void advanceModesKernel(const float* forces,const float* shape,const 
  const float alpha=0.5f*damping[m];
  const float w2=w*w;
  const float q=w2-alpha*alpha;
- float C=1.0f, S=dt;
- if(q>1.0e-12f) {
-   const float beta=sqrtf(q);
-   const float phase=beta*dt;
-   C=cosf(phase);
-   S=sinf(phase)/beta;
- } else if(q< -1.0e-12f) {
-   const float gamma=sqrtf(-q);
-   const float phase=gamma*dt;
-   C=coshf(phase);
-   S=sinhf(phase)/gamma;
- }
- const float decay=expf(-alpha*dt);
  const float equilibrium=generalizedForce/(mass[m]*w2);
  const float y=position[m]-equilibrium;
  const float v=velocity[m];
- const float nextY=decay*((C+alpha*S)*y+S*v);
- const float nextV=decay*(-w2*S*y+(C-alpha*S)*v);
- position[m]=equilibrium+nextY;
- velocity[m]=nextV;
+ float A, B, C, D;
+ if(q>1.0e-12f) {
+   const float beta=sqrtf(q);
+   const float phase=beta*dt;
+   const float decay=expf(-alpha*dt);
+   const float S=decay*sinf(phase)/beta;
+   const float T=decay*cosf(phase);
+   A=T+alpha*S; B=S; C=-w2*S; D=T-alpha*S;
+ } else if(q< -1.0e-12f) {
+   // Root form avoids cosh/sinh overflow multiplied by an underflowing decay.
+   const float gamma=sqrtf(-q);
+   const float r1=(-alpha+gamma)*dt;
+   const float r2=(-alpha-gamma)*dt;
+   const float e1=expf(r1), e2=expf(r2);
+   B=(e1-e2)/(2.0f*gamma);
+   A=0.5f*((1.0f+alpha/gamma)*e1+(1.0f-alpha/gamma)*e2);
+   D=0.5f*((1.0f-alpha/gamma)*e1+(1.0f+alpha/gamma)*e2);
+   C=-w2*B;
+ } else {
+   const float decay=expf(-alpha*dt);
+   B=dt*decay;
+   A=decay*(1.0f+alpha*dt);
+   C=-w2*B;
+   D=decay*(1.0f-alpha*dt);
+ }
+ position[m]=equilibrium+A*y+B*v;
+ velocity[m]=C*y+D*v;
 }
 __global__ void projectBoardToBridgeKernel(const float* shape,const float* modePosition,float* displacement)
 {
