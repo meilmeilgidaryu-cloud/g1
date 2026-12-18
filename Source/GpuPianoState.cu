@@ -53,9 +53,33 @@ __global__ void advanceModesKernel(const float* forces,const float* shape,const 
  if(m>=modes) return;
  float generalizedForce=0.0f;
  for(unsigned s=0;s<stringCount;++s) generalizedForce += shape[static_cast<std::uint64_t>(m)*stringCount+s]*forces[s];
- const float acceleration=(generalizedForce-damping[m]*velocity[m]-omega[m]*omega[m]*position[m])/mass[m];
- velocity[m] += dt*acceleration;
- position[m] += dt*velocity[m];
+ // Exact zero-order-hold state transition for the damped modal oscillator.
+ // Unlike explicit Euler, this remains stable for under-, critical-, and
+ // over-damped modes at large dt (provided the calibrated parameters are valid).
+ const float w=omega[m];
+ const float alpha=0.5f*damping[m]/mass[m];
+ const float w2=w*w;
+ const float q=w2-alpha*alpha;
+ float C=1.0f, S=dt;
+ if(q>1.0e-12f) {
+   const float beta=sqrtf(q);
+   const float phase=beta*dt;
+   C=cosf(phase);
+   S=sinf(phase)/beta;
+ } else if(q< -1.0e-12f) {
+   const float gamma=sqrtf(-q);
+   const float phase=gamma*dt;
+   C=coshf(phase);
+   S=sinhf(phase)/gamma;
+ }
+ const float decay=expf(-alpha*dt);
+ const float equilibrium=generalizedForce/(mass[m]*w2);
+ const float y=position[m]-equilibrium;
+ const float v=velocity[m];
+ const float nextY=decay*((C+alpha*S)*y+S*v);
+ const float nextV=decay*(-w2*S*y+(C-alpha*S)*v);
+ position[m]=equilibrium+nextY;
+ velocity[m]=nextV;
 }
 __global__ void projectBoardToBridgeKernel(const float* shape,const float* modePosition,float* displacement)
 {
