@@ -217,9 +217,12 @@ private:
         if (blockMaxCompression > 0.0f || blockMaxVelocity > 0.0f) nonZeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
         else zeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
         g1::engine::RenderDiagnostics renderDiagnostics{};
+        const auto soundingVoiceCount = std::max(1u, activeVoices.load(std::memory_order_relaxed));
+        const float outputNormalization = 1.0f / std::sqrt(
+            static_cast<float>(soundingVoiceCount * g1::engine::stringsPerVoice));
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
-                                            outputFrames.data(), frames, 1.0f / sr,
+                                            outputFrames.data(), frames, 1.0f / sr, outputNormalization,
                                             collectDiagnostics ? &renderDiagnostics : nullptr)) {
             const auto failures = renderFailures.fetch_add(1, std::memory_order_relaxed) + 1;
             G1SessionLog::write("CUDA render failed; failureCount=" + juce::String(static_cast<juce::int64>(failures)));
