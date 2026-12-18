@@ -117,6 +117,7 @@ bool uploadSoundboardCalibration(const SoundboardCalibration& c) noexcept {
  for(std::uint64_t i=0;i<couplingCount;++i) if(!std::isfinite(c.bridgeShape[i])) return false;
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock) return false;
+ calibrated=false;
  if(cudaMemcpy(layout.modeOmega,c.omegaRadPerSecond,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.modeDamping,c.dampingPerSecond,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.modeMass,c.modalMassKg,modes*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
@@ -133,6 +134,7 @@ bool uploadStringCalibration(const StringCalibration& c) noexcept {
      !std::isfinite(c.bridgeReflection[s])||std::abs(c.bridgeReflection[s])>1.0f) return false;
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock) return false;
+ stringsCalibrated=false;
  if(cudaMemcpy(layout.delayLength,c.delaySamples,stringCount*sizeof(std::uint32_t),cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemset(layout.cursor,0,stringCount*sizeof(std::uint32_t))!=cudaSuccess||
     cudaMemcpy(layout.hammerReflection,c.hammerReflection,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
