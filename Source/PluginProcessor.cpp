@@ -250,31 +250,50 @@ void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused(currentSampleRate, maximumBlockSize);
 
-    // Consume only samples already rendered by the CUDA worker. The callback
-    // never waits for CUDA; an underrun remains silent for this block.
+    // Drain previously rendered audio in bounded chunks. Hosts may supply
+    // blocks larger than the CUDA worker's staging capacity.
     buffer.clear();
     constexpr int maxWorkerFrames = 2048;
     std::array<float, maxWorkerFrames> rendered{};
-    const int frames = juce::jmin(buffer.getNumSamples(), maxWorkerFrames);
-    const int available = modelWorker.readAudio(rendered.data(), frames);
-    for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-        if (available > 0)
-            buffer.copyFrom(channel, 0, rendered.data(), available);
-
-    for (const auto metadata : midi) {
-        const auto& message = metadata.getMessage();
-        const auto offset = static_cast<std::uint32_t>(juce::jmax(0, metadata.samplePosition));
-        enqueueModelMidiEvent(message, offset);
-        handleMidiMessage(message);
+    const int totalFrames = buffer.getNumSamples();
+    for (int blockOffset = 0; blockOffset < totalFrames; blockOffset += maxWorkerFrames) {
+        const int chunkFrames = juce::jmin(maxWorkerFrames, totalFrames - blockOffset);
+        const int available = modelWorker.readAudio(rendered.data(), chunkFrames);
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            if (available > 0)
+                buffer.copyFrom(channel, blockOffset, rendered.data(), available);
     }
 
-    // A block marker closes the MIDI timeline for this worker render. The
-    // worker performs CUDA work off the audio thread and publishes mono FP32.
-    g1::audio::MidiEvent boundary{};
-    boundary.type = static_cast<std::uint8_t>(g1::audio::MidiEventType::renderBlock);
-    boundary.frameCount = static_cast<std::uint32_t>(frames);
-    if (!modelMidiQueue.tryPush(boundary))
-        droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
+    // Preserve MIDI sample timing while splitting arbitrarily large host
+    // blocks into worker-sized render commands.
+    if (totalFrames > 0) {
+        auto midiIterator = midi.begin();
+        const auto midiEnd = midi.end();
+        for (int blockOffset = 0; blockOffset < totalFrames; blockOffset += maxWorkerFrames) {
+            const int chunkFrames = juce::jmin(maxWorkerFrames, totalFrames - blockOffset);
+            const int chunkEnd = blockOffset + chunkFrames;
+            while (midiIterator != midiEnd) {
+                const auto metadata = *midiIterator;
+                const int eventPosition = juce::jlimit(0, totalFrames - 1, metadata.samplePosition);
+                if (eventPosition >= chunkEnd)
+                    break;
+
+                const auto& message = metadata.getMessage();
+                enqueueModelMidiEvent(message, static_cast<std::uint32_t>(eventPosition - blockOffset));
+                ++midiIterator;
+            }
+
+            g1::audio::MidiEvent boundary{};
+            boundary.type = static_cast<std::uint8_t>(g1::audio::MidiEventType::renderBlock);
+            boundary.frameCount = static_cast<std::uint32_t>(chunkFrames);
+            if (!modelMidiQueue.tryPush(boundary))
+                droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    // Keep the lightweight UI/state bookkeeping independent of worker chunking.
+    for (const auto metadata : midi)
+        handleMidiMessage(metadata.getMessage());
 }
 
 juce::AudioProcessorEditor* G1AudioProcessor::createEditor()
