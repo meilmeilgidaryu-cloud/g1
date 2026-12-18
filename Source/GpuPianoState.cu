@@ -192,7 +192,7 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
    // the small per-CTA partials before advancing the shared modal state.
    for(unsigned m=0;m<modes;++m) {
      float partial=0.0f;
-     for(unsigned lane=blockIdx.x*blockDim.x+threadIdx.x;
+     for(unsigned lane=blockIdx.x+threadIdx.x*p.gridBlocks;
          lane<stringCount;lane+=p.gridBlocks*blockDim.x)
        partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
      reduction[threadIdx.x]=partial;
