@@ -218,6 +218,21 @@ __global__ void mixPickupFrameKernel(const float* pickup,float* output)
    output[0]=sum*rsqrtf(static_cast<float>(stringCount));
  }
 }
+__global__ void projectBoardToBridgeKernel(
+ const float* shape,const float* modePosition,const float* modeVelocity,
+ float* displacement,float* velocity)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ float boardPosition=0.0f, boardVelocity=0.0f;
+ for(unsigned m=0;m<modes;++m) {
+   const float coupling=shape[static_cast<std::uint64_t>(m)*stringCount+s];
+   boardPosition+=coupling*modePosition[m];
+   boardVelocity+=coupling*modeVelocity[m];
+ }
+ displacement[s]=boardPosition;
+ velocity[s]=boardVelocity;
+}
 __global__ void projectBoardAndMixKernel(
  const float* shape,const float* modePosition,const float* modeVelocity,
  float* displacement,float* velocity,const float* pickup,float* output)
