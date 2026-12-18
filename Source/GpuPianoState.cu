@@ -24,6 +24,7 @@ void* stateBlock=nullptr;
 std::uint64_t stateBytes=0;
 DeviceLayout layout{};
 bool calibrated=false;
+std::uint32_t stateUsers=0;
 
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
@@ -48,7 +49,7 @@ __global__ void projectBoardToBridgeKernel(const float* shape,const float* modeP
 namespace g1::engine {
 bool initializeDeviceState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);
- if(stateBlock) return true;
+ if(stateBlock) { ++stateUsers; return true; }
  void* memory=nullptr;
  if(!gpu::allocateDeviceBytes(&memory,allocationBytes)) return false;
  if(cudaMemset(memory,0,static_cast<std::size_t>(allocationBytes))!=cudaSuccess){gpu::freeDeviceBytes(memory);return false;}
@@ -66,12 +67,15 @@ bool initializeDeviceState() noexcept {
  layout.modeDamping=p;p+=modes;
  layout.modeMass=p;p+=modes;
  layout.bridgeShape=p;
- stateBlock=memory;stateBytes=allocationBytes;calibrated=false;
+ stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stateUsers=1;
  return true;
 }
 void shutdownDeviceState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);
- if(stateBlock)gpu::freeDeviceBytes(stateBlock);
+ if(!stateBlock) return;
+ if(stateUsers>1) { --stateUsers; return; }
+ stateUsers=0;
+ gpu::freeDeviceBytes(stateBlock);
  stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;
 }
 StateInfo queryState() noexcept {
