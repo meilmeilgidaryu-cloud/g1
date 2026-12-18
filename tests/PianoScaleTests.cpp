@@ -74,11 +74,11 @@ int main() {
             if (!queue->tryPop(event) || event.sampleOffset != i ||
                 event.note != static_cast<std::uint8_t>(i % 128)) return 18;
         }
-        if (queue->tryPop(event) return 19;
+        if (queue->tryPop(event)) return 19;
         for (std::uint32_t i = 0; i < 3u * g1::audio::midiQueueCapacity; ++i) {
             g1::audio::MidiEvent pushed{};
             pushed.sampleOffset = i;
-            if (!queue->tryPush(pushed) || !queue->tryPop(event ||
+            if (!queue->tryPush(pushed) || !queue->tryPop(event) ||
                 event.sampleOffset != i) return 20;
         }
     }
