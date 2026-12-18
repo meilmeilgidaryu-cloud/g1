@@ -301,7 +301,7 @@ void G1AudioProcessor::enqueueModelMidiEvent(const juce::MidiMessage& message,
 void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    hostProcessBlocks.fetch_add(1, std::memory_order_relaxed);
+    const auto hostBlockNumber = hostProcessBlocks.fetch_add(1, std::memory_order_relaxed) + 1u;
     juce::ignoreUnused(currentSampleRate, maximumBlockSize);
     if (buffer.getNumSamples() > 0)
         keyboardState.processNextMidiBuffer(midi, 0, buffer.getNumSamples(), true);
@@ -312,12 +312,40 @@ void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     constexpr int maxWorkerFrames = 2048;
     std::array<float, maxWorkerFrames> rendered{};
     const int totalFrames = buffer.getNumSamples();
+    int workerFramesRead = 0;
     for (int blockOffset = 0; blockOffset < totalFrames; blockOffset += maxWorkerFrames) {
         const int chunkFrames = juce::jmin(maxWorkerFrames, totalFrames - blockOffset);
         const int available = modelWorker.readAudio(rendered.data(), chunkFrames);
+        workerFramesRead += available;
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
             if (available > 0)
                 buffer.copyFrom(channel, blockOffset, rendered.data(), available);
+    }
+
+    // Verify the signal after it has crossed the model-worker audio ring and
+    // entered JUCE's actual host output buffer. This separates synth silence
+    // from a downstream routing/device problem.
+    if ((hostBlockNumber % 128u) == 0u && totalFrames > 0) {
+        float hostPeak = 0.0f;
+        double hostSumSquares = 0.0;
+        std::uint64_t hostSampleCount = 0;
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+            const auto* channelData = buffer.getReadPointer(channel);
+            for (int sample = 0; sample < totalFrames; ++sample) {
+                const float value = channelData[sample];
+                hostPeak = juce::jmax(hostPeak, std::abs(value));
+                hostSumSquares += static_cast<double>(value) * value;
+                ++hostSampleCount;
+            }
+        }
+        const double hostRms = hostSampleCount > 0
+            ? std::sqrt(hostSumSquares / static_cast<double>(hostSampleCount)) : 0.0;
+        G1SessionLog::write("HOST_AUDIO_OUTPUT block=" + juce::String(static_cast<juce::int64>(hostBlockNumber))
+            + " channels=" + juce::String(buffer.getNumChannels())
+            + " frames=" + juce::String(totalFrames)
+            + " workerFramesRead=" + juce::String(workerFramesRead)
+            + " peak=" + juce::String(hostPeak, 9)
+            + " rms=" + juce::String(hostRms, 9));
     }
 
     // Preserve MIDI sample timing while splitting arbitrarily large host
