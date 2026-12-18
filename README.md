@@ -4,10 +4,10 @@ Windows x64 JUCE VST3 + Standalone. Baseline GPU: NVIDIA GTX 1050 (Pascal SM 6.1
 
 - **Internal precision: FP32 only** for every audio and physical-model state.
 - 16/24-bit conversion is output-only.
-- 256-voice target polyphony.
-- CUDA target sm_61; initial toolchain CUDA 12.6.x + MSVC 2022 v143.
+- 512-voice fixed target polyphony.
+- CUDA target sm_61; CUDA toolkit compatible with the configured MSVC 2022 v143 runner.
 - Lazy GPU initialization: no CUDA context/VRAM allocation at startup.
-- VRAM budget: 768 MiB default, user-expandable up to 1536 MiB.
+- VRAM budget: 512 MiB hard maximum (256/512 MiB selectable budgets).
 - JUCE Standalone and VST3; WASAPI for standalone I/O.
 
 See [docs/ENGINEERING_BASELINE.md](docs/ENGINEERING_BASELINE.md).
@@ -20,4 +20,4 @@ cmake --build build --config Release
 
 JUCE 8.0.6 is pinned through CMake FetchContent. CUDA is enabled when a compatible toolkit is found.
 
-**Status:** initial compile scaffold only. The processor is intentionally silent; physical-model synthesis and the runtime VRAM allocator are not yet implemented or validated.
+**Status:** initial compile scaffold only. The processor is intentionally silent; the CUDA physical-model diagnostic kernels compile, but MIDI rendering, measured piano calibration, realtime-safe GPU transport, and audible synthesis are not yet implemented or validated.
