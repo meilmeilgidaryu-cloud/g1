@@ -63,7 +63,7 @@ private:
     alignas(64) std::atomic<std::uint64_t> readIndex{0};
 };
 
-inline constexpr std::size_t midiQueueCapacity = 4096;
+inline constexpr std::size_t midiQueueCapacity = 65536;
 using RealtimeMidiQueue = SpscMidiQueue<midiQueueCapacity>;
 
 } // namespace g1::audio
