@@ -24,6 +24,7 @@ void* stateBlock=nullptr;
 std::uint64_t stateBytes=0;
 DeviceLayout layout{};
 bool calibrated=false;
+bool stringsCalibrated=false;
 std::uint32_t stateUsers=0;
 
 __global__ void stepWaveguidesKernel(float* forward,float* backward,
@@ -92,7 +93,7 @@ bool initializeDeviceState() noexcept {
  auto* integers=reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(memory)+floatCount*sizeof(float));
  layout.delayLength=integers;
  layout.cursor=integers+stringCount;
- stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stateUsers=1;
+ stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stringsCalibrated=false;stateUsers=1;
  return true;
 }
 void shutdownDeviceState() noexcept {
@@ -101,7 +102,7 @@ void shutdownDeviceState() noexcept {
  if(stateUsers>1) { --stateUsers; return; }
  stateUsers=0;
  gpu::freeDeviceBytes(stateBlock);
- stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;
+ stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;stringsCalibrated=false;
 }
 StateInfo queryState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);
@@ -137,12 +138,13 @@ bool uploadStringCalibration(const StringCalibration& c) noexcept {
     cudaMemcpy(layout.hammerReflection,c.hammerReflection,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.bridgeReflection,c.bridgeReflection,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess)
     return false;
+ stringsCalibrated=true;
  return true;
 }
 bool stepStringWaveguides(const float* hammer,const float* bridge,float* output) noexcept {
  if(!hammer||!bridge||!output) return false;
  const std::lock_guard<std::mutex> lock(stateMutex);
- if(!stateBlock) return false;
+ if(!stateBlock||!stringsCalibrated) return false;
  if(cudaMemcpy(layout.hammerExcitation,hammer,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.bridgeExcitation,bridge,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
  stepWaveguidesKernel<<<(stringCount+127)/128,128>>>(layout.forward,layout.backward,
