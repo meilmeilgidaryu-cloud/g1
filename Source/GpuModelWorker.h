@@ -147,7 +147,14 @@ private:
             if (t == g1::audio::MidiEventType::noteOn) noteOnSeen.fetch_add(1, std::memory_order_relaxed);
             if (t == g1::audio::MidiEventType::noteOff) noteOffSeen.fetch_add(1, std::memory_order_relaxed);
         }
-        if (!g1::engine::queryState().allocated) { gpuUnavailableBlocks.fetch_add(1, std::memory_order_relaxed); return; }
+        if (!g1::engine::queryState().allocated) {
+            const auto count = gpuUnavailableBlocks.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (count == 1 || (count % 64u) == 0u)
+                G1SessionLog::write("DIAG_GPU_STATE_UNAVAILABLE blocks=" + juce::String(static_cast<juce::int64>(count))
+                    + " queuedNoteOn=" + juce::String(static_cast<juce::int64>(noteOnSeen.load()))
+                    + " queuedEvents=" + juce::String(static_cast<juce::int64>(eventsPerBlock.load())));
+            return;
+        }
         constexpr std::uint32_t lanes = g1::engine::maximumVoices * g1::engine::stringsPerVoice;
         const auto activeElements = static_cast<std::size_t>(frames) * lanes;
         std::fill_n(compressionFrames.data(), activeElements, 0.0f);
