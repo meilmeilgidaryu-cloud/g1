@@ -51,3 +51,10 @@ Current processor is a silent compile scaffold, not a playable piano. Physical-m
 - This improves numerical integration stability; it does not supply missing measured modal calibration or complete the audio renderer.
 
 - The overdamped transition uses its two real characteristic roots directly, avoiding an unstable `exp(-alpha*dt) * cosh(gamma*dt)` product for strongly overdamped modes.
+
+
+## Calibrated nonlinear hammer-contact primitive
+- Added a per-string nonlinear viscoelastic contact step: cubic nonlinear spring, instantaneous viscous damping, and two generalized-Maxwell relaxation branches.
+- Maxwell branch memory is advanced analytically for constant compression velocity over each diagnostic step, producing rate-dependent loading/unloading hysteresis.
+- All seven coefficient arrays are mandatory, finite, and range-checked before upload; no guessed felt constants are supplied. This parameterized primitive is not calibrated to a named piano and is not yet connected to MIDI/rendering.
+- The host step API is synchronous and diagnostic-only; realtime audio integration remains unfinished.
