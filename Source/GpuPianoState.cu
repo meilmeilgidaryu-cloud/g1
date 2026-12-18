@@ -150,6 +150,7 @@ __global__ void renderCoupledBlockKernel(
 {
  const unsigned s=threadIdx.x;
  __shared__ float reduction[stringCount];
+ float maximumContactForce=0.0f;
  for(std::uint32_t frame=0;frame<frameCount;++frame) {
    const std::uint64_t inputOffset=static_cast<std::uint64_t>(frame)*stringCount+s;
    const float x=compressionFrames[inputOffset], v=velocityFrames[inputOffset];
@@ -157,7 +158,7 @@ __global__ void renderCoupledBlockKernel(
    q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
    q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
    const float contact=fmaxf(0.0f,k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s]);
-   contactForceDiagnostic[s]=contact;
+   maximumContactForce=fmaxf(maximumContactForce,contact);
    const float excitation=contact*dt/(2.0f*bridgeImpedance[s]);
    const std::uint32_t index=cursor[s];
    const std::uint64_t base=static_cast<std::uint64_t>(s)*delaySamples;
@@ -222,6 +223,7 @@ __global__ void renderCoupledBlockKernel(
    if(s==0u) output[frame]=reduction[0]*rsqrtf(static_cast<float>(stringCount));
    __syncthreads();
  }
+ contactForceDiagnostic[s]=maximumContactForce;
 }
 
 __global__ void configureVoiceLanesKernel(
