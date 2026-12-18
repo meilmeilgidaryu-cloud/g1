@@ -5,7 +5,7 @@ class G1AudioProcessor final : public juce::AudioProcessor
 {
 public:
     G1AudioProcessor();
-    ~G1AudioProcessor() override = default;
+    ~G1AudioProcessor() override;
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
