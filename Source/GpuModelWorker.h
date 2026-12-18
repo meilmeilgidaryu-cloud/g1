@@ -206,9 +206,10 @@ private:
         updateMax(maxVelocityBits, blockMaxVelocity);
         if (blockMaxCompression > 0.0f || blockMaxVelocity > 0.0f) nonZeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
         else zeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
+        g1::engine::RenderDiagnostics renderDiagnostics{};
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
-                                            outputFrames.data(), frames, 1.0f / sr)) {
+                                            outputFrames.data(), frames, 1.0f / sr, &renderDiagnostics)) {
             const auto failures = renderFailures.fetch_add(1, std::memory_order_relaxed) + 1;
             G1SessionLog::write("CUDA render failed; failureCount=" + juce::String(static_cast<juce::int64>(failures)));
             return;
@@ -228,6 +229,10 @@ private:
             G1SessionLog::write("CUDA audio block=" + juce::String(static_cast<juce::int64>(nextBlock))
                 + " frames=" + juce::String(frames) + " peak=" + juce::String(peak, 9)
                 + " rms=" + juce::String(rms, 9) + " nonFinite=" + juce::String(nonFinite)
+                + " contactForceMax=" + juce::String(renderDiagnostics.maxHammerContactForce, 9)
+                + " pickupMax=" + juce::String(renderDiagnostics.maxStringPickup, 12)
+                + " bridgeReactionMax=" + juce::String(renderDiagnostics.maxBridgeReactionForce, 9)
+                + " boardDisplacementMax=" + juce::String(renderDiagnostics.maxSoundboardDisplacement, 12)
                 + " activeVoices=" + juce::String(activeVoices.load(std::memory_order_relaxed)));
         }
         if (writeAudio(outputFrames.data(), frames))
