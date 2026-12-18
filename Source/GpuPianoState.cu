@@ -59,7 +59,10 @@ __global__ void stepHammerContactKernel(const float* compression,const float* ve
  const float a1=expf(-dt/tau1[s]), a2=expf(-dt/tau2[s]);
  q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
  q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
- force[s]=k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s];
+ // Felt cannot pull the hammer after separation: retain Maxwell memory, but
+ // enforce unilateral contact so unloading never creates tensile force.
+ const float trial=k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s];
+ force[s]=fmaxf(0.0f,trial);
 }
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
