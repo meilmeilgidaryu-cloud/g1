@@ -259,7 +259,8 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
      for(unsigned block=0;block<p.gridBlocks;++block) sum+=p.blockSums[block];
      p.output[frame]=sum*p.outputNormalization;
    }
-   grid.sync();
+   // Output publication is independent of the next frame's physical state.
+   // The next iteration's string-to-board barrier orders all shared state.
  }
 }
 __global__ void configureVoiceLanesKernel(
