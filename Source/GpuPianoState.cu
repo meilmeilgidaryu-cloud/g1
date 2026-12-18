@@ -218,16 +218,28 @@ __global__ void mixPickupFrameKernel(const float* pickup,float* output)
    output[0]=sum*rsqrtf(static_cast<float>(stringCount));
  }
 }
-__global__ void projectBoardToBridgeKernel(const float* shape,const float* modePosition,const float* modeVelocity,float* displacement,float* velocity)
+__global__ void projectBoardAndMixKernel(
+ const float* shape,const float* modePosition,const float* modeVelocity,
+ float* displacement,float* velocity,const float* pickup,float* output)
 {
- const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ const unsigned s=threadIdx.x;
  if(s>=stringCount) return;
- float value=0.0f;
- for(unsigned m=0;m<modes;++m) value += shape[static_cast<std::uint64_t>(m)*stringCount+s]*modePosition[m];
- displacement[s]=value;
- float speed=0.0f;
- for(unsigned m=0;m<modes;++m) speed += shape[static_cast<std::uint64_t>(m)*stringCount+s]*modeVelocity[m];
- velocity[s]=speed;
+ float boardPosition=0.0f, boardVelocity=0.0f;
+ for(unsigned m=0;m<modes;++m) {
+   const float coupling=shape[static_cast<std::uint64_t>(m)*stringCount+s];
+   boardPosition+=coupling*modePosition[m];
+   boardVelocity+=coupling*modeVelocity[m];
+ }
+ displacement[s]=boardPosition;
+ velocity[s]=boardVelocity;
+ __shared__ float reduction[stringCount];
+ reduction[s]=pickup[s];
+ __syncthreads();
+ for(unsigned stride=stringCount/2u;stride>0u;stride>>=1u) {
+   if(s<stride) reduction[s]+=reduction[s+stride];
+   __syncthreads();
+ }
+ if(s==0u) output[0]=reduction[0]*rsqrtf(static_cast<float>(stringCount));
 }
 }
 namespace g1::engine {
@@ -544,11 +556,9 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
      layout.modeDamping,layout.modeMass,layout.soundboardPosition,
      layout.soundboardVelocity,dtSeconds);
    if(cudaGetLastError()!=cudaSuccess) return false;
-   projectBoardToBridgeKernel<<<stringGrid,128>>>(layout.bridgeShape,
+   projectBoardAndMixKernel<<<1,stringCount>>>(layout.bridgeShape,
      layout.soundboardPosition,layout.soundboardVelocity,layout.bridgePosition,
-     layout.bridgeVelocity);
-   if(cudaGetLastError()!=cudaSuccess) return false;
-   mixPickupFrameKernel<<<1,1>>>(layout.pickupOutput,layout.renderOutput+frame);
+     layout.bridgeVelocity,layout.pickupOutput,layout.renderOutput+frame);
    if(cudaGetLastError()!=cudaSuccess) return false;
  }
  // A single block transfer; CUDA synchronization and this copy are worker-thread only.
