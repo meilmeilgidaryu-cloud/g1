@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include "VoiceStringLayout.h"
+#include "MidiEventQueue.h"
+#include <atomic>
 
 class G1AudioProcessor final : public juce::AudioProcessor
 {
@@ -48,5 +50,8 @@ private:
     std::array<bool, 16> sustainPedal{};
     std::uint64_t voiceAge = 0;
     void handleMidiMessage(const juce::MidiMessage& message) noexcept;
+    g1::audio::RealtimeMidiQueue modelMidiQueue{};
+    std::atomic<std::uint64_t> droppedModelMidiEvents{0};
+    void enqueueModelMidiEvent(const juce::MidiMessage& message, std::uint32_t sampleOffset) noexcept;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(G1AudioProcessor)
 };

@@ -205,12 +205,47 @@ void G1AudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexc
     }
 }
 
+void G1AudioProcessor::enqueueModelMidiEvent(const juce::MidiMessage& message,
+                                                    std::uint32_t sampleOffset) noexcept
+{
+    using g1::audio::MidiEvent;
+    using g1::audio::MidiEventType;
+    MidiEvent event{};
+    event.sampleOffset = sampleOffset;
+    event.channel = static_cast<std::uint8_t>(juce::jlimit(1, 16, message.getChannel()));
+
+    if (message.isNoteOn()) {
+        event.type = static_cast<std::uint8_t>(MidiEventType::noteOn);
+        event.note = static_cast<std::uint8_t>(message.getNoteNumber());
+        event.value = message.getFloatVelocity();
+    } else if (message.isNoteOff()) {
+        event.type = static_cast<std::uint8_t>(MidiEventType::noteOff);
+        event.note = static_cast<std::uint8_t>(message.getNoteNumber());
+    } else if (message.isController() && message.getControllerNumber() == 64) {
+        event.type = static_cast<std::uint8_t>(MidiEventType::sustain);
+        event.value = message.getControllerValue() >= 64 ? 1.0f : 0.0f;
+    } else if (message.isAllNotesOff()) {
+        event.type = static_cast<std::uint8_t>(MidiEventType::allNotesOff);
+    } else if (message.isAllSoundOff()) {
+        event.type = static_cast<std::uint8_t>(MidiEventType::allSoundOff);
+    } else {
+        return;
+    }
+
+    if (!modelMidiQueue.tryPush(event))
+        droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
+}
+
 void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused(currentSampleRate, maximumBlockSize);
-    for (const auto metadata : midi)
-        handleMidiMessage(metadata.getMessage());
+    for (const auto metadata : midi) {
+        const auto& message = metadata.getMessage();
+        const auto offset = static_cast<std::uint32_t>(juce::jmax(0, metadata.samplePosition));
+        enqueueModelMidiEvent(message, offset);
+        handleMidiMessage(message);
+    }
 
     // MIDI allocation is now deterministic and fixed-capacity, but the
     // calibrated GPU renderer is not yet attached: never substitute a CPU oscillator.
