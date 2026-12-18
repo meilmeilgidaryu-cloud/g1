@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cmath>
 #include <vector>
+#include <algorithm>
 
 // Dedicated non-audio thread owns the model-side MIDI state. The audio
 // callback remains the sole producer of the SPSC queue.
@@ -15,7 +16,12 @@ class G1GpuModelWorker final : private juce::Thread
 {
 public:
     explicit G1GpuModelWorker(g1::audio::RealtimeMidiQueue& source)
-        : juce::Thread("g1 CUDA model worker"), queue(source)
+        : juce::Thread("g1 CUDA model worker"),
+          compressionFrames(static_cast<std::size_t>(g1::engine::maximumRenderBlockFrames) *
+                            g1::engine::maximumVoices * g1::engine::stringsPerVoice, 0.0f),
+          velocityFrames(compressionFrames.size(), 0.0f),
+          outputFrames(g1::engine::maximumRenderBlockFrames, 0.0f),
+          queue(source)
     {
         startThread(juce::Thread::Priority::high);
     }
@@ -103,9 +109,10 @@ private:
     {
         if (frames == 0 || frames > g1::engine::maximumRenderBlockFrames) return;
         constexpr std::uint32_t lanes = g1::engine::maximumVoices * g1::engine::stringsPerVoice;
-        std::vector<float> compression(static_cast<std::size_t>(frames) * lanes, 0.0f);
-        std::vector<float> velocity(static_cast<std::size_t>(frames) * lanes, 0.0f);
-        std::vector<float> output(frames, 0.0f);
+        const auto activeElements = static_cast<std::size_t>(frames) * lanes;
+        std::fill_n(compressionFrames.data(), activeElements, 0.0f);
+        std::fill_n(velocityFrames.data(), activeElements, 0.0f);
+        std::fill_n(outputFrames.data(), frames, 0.0f);
         const float sr = static_cast<float>(sampleRate.load(std::memory_order_relaxed));
         std::uint32_t eventIndex = 0;
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
@@ -123,8 +130,8 @@ private:
                 for (std::uint32_t string = 0; string < voice.activeStringCount; ++string) {
                     const auto lane = static_cast<std::uint32_t>(voice.firstStringLane) + string;
                     const auto index = static_cast<std::size_t>(frame) * lanes + lane;
-                    compression[index] = x;
-                    velocity[index] = v;
+                    compressionFrames[index] = x;
+                    velocityFrames[index] = v;
                 }
             }
             for (auto& voice : voices)
@@ -133,9 +140,9 @@ private:
         }
         while (eventIndex < eventCount) apply(events[eventIndex++]);
         if (g1::engine::queryState().allocated &&
-            g1::engine::renderCoupledBlock(compression.data(), velocity.data(), output.data(),
-                                           frames, 1.0f / sr)) {
-            if (writeAudio(output.data(), frames))
+            g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
+                                           outputFrames.data(), frames, 1.0f / sr)) {
+            if (writeAudio(outputFrames.data(), frames))
                 renderedBlocks.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -232,6 +239,11 @@ private:
         activeVoices.store(count, std::memory_order_relaxed);
     }
 
+    // Allocated once before the worker thread starts; renderBlock performs no
+    // per-block heap allocations for its CUDA input/output staging buffers.
+    std::vector<float> compressionFrames;
+    std::vector<float> velocityFrames;
+    std::vector<float> outputFrames;
     g1::audio::RealtimeMidiQueue& queue;
     std::array<Voice, 256> voices{};
     std::array<bool, 16> sustain{};
