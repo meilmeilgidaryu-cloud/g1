@@ -30,3 +30,9 @@ Current processor is a silent compile scaffold, not a playable piano. Physical-m
 - Explicit GPU activation allocates persistent FP32 waveguide buffers for 256 voices × 3 strings × 4096 samples in each travel direction, plus per-string hammer/bridge state.
 - A single 96-mode soundboard state is allocated globally and shared by the voice bank; it is not duplicated per MIDI note.
 - The current state allocation is infrastructure only: calibrated modal coefficients, bidirectional coupling kernels, hammer contact dynamics, and audio-callback rendering are not yet implemented. The processor intentionally remains silent rather than emitting a fake oscillator tone.
+
+## Shared soundboard modal kernel checkpoint
+- Added a 96-mode CUDA modal state integrator. Each mode receives the sum of all 768 string bridge forces projected through a shared mode-shape matrix.
+- The same uploaded bridge-shape matrix projects global modal displacement back to every string bridge, so the coupling map is reciprocal in both directions.
+- Modal angular frequencies, damping, modal masses and bridge-shape coefficients must be supplied from a measured/calibrated instrument dataset. The engine deliberately supplies no guessed modal values.
+- The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. The MIDI renderer, hammer contact solver, waveguide time-step kernels, and asynchronous audio transport remain unfinished.
