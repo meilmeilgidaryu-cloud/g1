@@ -6,6 +6,7 @@
 #include "MidiEventQueue.h"
 #include "GpuModelWorker.h"
 #include <atomic>
+#include <memory>
 
 class G1AudioProcessor final : public juce::AudioProcessor
 {
@@ -64,8 +65,10 @@ private:
     std::array<bool, 16> sustainPedal{};
     std::uint64_t voiceAge = 0;
     void handleMidiMessage(const juce::MidiMessage& message) noexcept;
-    g1::audio::RealtimeMidiQueue modelMidiQueue{};
-    G1GpuModelWorker modelWorker{modelMidiQueue};
+    // Keep the 65,536-event transport off the processor's stack; the
+    // queue remains fixed-capacity and allocation-free during audio callbacks.
+    std::unique_ptr<g1::audio::RealtimeMidiQueue> modelMidiQueue;
+    G1GpuModelWorker modelWorker;
     std::atomic<std::uint64_t> droppedModelMidiEvents{0};
     std::atomic<std::uint64_t> hostMidiEvents{0};
     std::atomic<std::uint64_t> hostMidiNoteOns{0};
