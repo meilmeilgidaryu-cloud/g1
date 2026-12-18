@@ -8,11 +8,11 @@ public:
     explicit G1AudioProcessorEditor(G1AudioProcessor& processor)
         : juce::AudioProcessorEditor(processor)
     {
-        setSize(420, 150);
+        setSize(480, 190);
         title.setText("g1 Physical Piano — GPU backend", juce::dontSendNotification);
         title.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(title);
-        initializeButton.setButtonText("Initialize GPU");
+        budgetSelector.addItem("256 MiB", 256);\n        budgetSelector.addItem("512 MiB", 512);\n        budgetSelector.addItem("768 MiB (default)", 768);\n        budgetSelector.addItem("1024 MiB", 1024);\n        budgetSelector.addItem("1536 MiB (maximum)", 1536);\n        budgetSelector.setSelectedId(static_cast<int>(g1::gpu::defaultBudgetMiB));\n        addAndMakeVisible(budgetSelector);\n        initializeButton.setButtonText("Initialize GPU");
         initializeButton.onClick = [this] { initializeGpu(); };
         addAndMakeVisible(initializeButton);
         status.setText("GPU is not initialized. No CUDA context or VRAM is used yet.",
@@ -37,7 +37,7 @@ private:
     void initializeGpu()
     {
 #if G1_HAS_CUDA
-        const auto result = g1::gpu::initialize(g1::gpu::defaultBudgetMiB);
+        const auto result = g1::gpu::initialize(static_cast<std::uint32_t>(budgetSelector.getSelectedId()));
         if (result != g1::gpu::Status::ready)
         {
             status.setText("GPU initialization failed. Check CUDA runtime, SM 6.1 device, and free VRAM.",
