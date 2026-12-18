@@ -39,6 +39,8 @@ Current processor is a silent compile scaffold, not a playable piano. The proces
 - The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. The fixed-capacity MIDI voice allocator is implemented; asynchronous audio transport and mapping allocated voices to physical hammer/string states remain unfinished.
 
 ## Bidirectional string waveguide kernel checkpoint
+- Each directional delay line uses the one-way propagation time L/c; the two directions together produce the string period 2L/c. A full-period delay on each direction halves the MIDI fundamental and is explicitly disallowed.
+- The runtime's non-measured baseline reflection coefficients use a register-dependent analytical T60 estimate and split its per-cycle loss between the hammer-side and bridge-side terminations; these remain uncalibrated starting estimates.
 - Added a CUDA one-sample stepping kernel for 768 independent bidirectional delay-line strings.
 - Each string has a separately uploaded delay length and hammer/bridge reflection coefficient; coefficients are validated and there are no generated defaults.
 - The kernel exchanges traveling-wave values at the hammer and bridge boundaries and reports the bridge-end traveling-wave sum.
