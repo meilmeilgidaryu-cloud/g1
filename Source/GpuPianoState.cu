@@ -187,24 +187,24 @@ __global__ void renderCoupledBlockKernel(RenderKernelParams p)
      p.cursor[lane]=(next>=p.delayLength[lane])?0u:next;
    }
    grid.sync();
-   // Distribute each mode's string-force projection across every CTA.
-   // Each CTA reduces its lane partition, then the cooperative grid combines
-   // the small per-CTA partials before advancing the shared modal state.
-   for(unsigned m=0;m<modes;++m) {
-     float partial=0.0f;
-     for(unsigned lane=blockIdx.x+threadIdx.x*p.gridBlocks;
-         lane<stringCount;lane+=p.gridBlocks*blockDim.x)
-       partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
-     reduction[threadIdx.x]=partial;
-     __syncthreads();
-     for(unsigned stride=blockDim.x/2u;stride>0u;stride>>=1u) {
-       if(threadIdx.x<stride) reduction[threadIdx.x]+=reduction[threadIdx.x+stride];
-       __syncthreads();
+   // Three warps per CTA process three independent modal coordinates.
+   // A warp performs its own 32-lane reduction; this avoids 96 CTA-wide
+   // barriers per audio frame in the previous implementation.
+   const unsigned warp=threadIdx.x>>5u;
+   const unsigned warpLane=threadIdx.x&31u;
+   if(warp<3u) {
+     const unsigned m=blockIdx.x*3u+warp;
+     if(m<modes) {
+       float partial=0.0f;
+       for(unsigned lane=warpLane;lane<stringCount;lane+=32u)
+         partial+=p.shape[static_cast<std::uint64_t>(m)*stringCount+lane]*p.bridgeForce[lane];
+       for(unsigned offset=16u;offset>0u;offset>>=1u)
+         partial+=__shfl_down_sync(0xffffffffu,partial,offset);
+       if(warpLane==0u)
+         p.modeForcePartials[static_cast<std::uint64_t>(blockIdx.x)*modes+m]=partial;
      }
-     if(threadIdx.x==0u)
-       p.modeForcePartials[static_cast<std::uint64_t>(blockIdx.x)*modes+m]=reduction[0];
-     __syncthreads();
    }
+   grid.sync();
    grid.sync();
    if(globalThread<modes) {
      const unsigned m=globalThread;
