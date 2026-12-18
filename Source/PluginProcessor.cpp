@@ -154,7 +154,9 @@ G1AudioProcessor::~G1AudioProcessor()
 }
 
 G1AudioProcessor::G1AudioProcessor()
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      modelMidiQueue(std::make_unique<g1::audio::RealtimeMidiQueue>()),
+      modelWorker(*modelMidiQueue)
 {
     G1SessionLog::write("Audio processor constructed");
 }
