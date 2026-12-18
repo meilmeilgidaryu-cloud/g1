@@ -78,12 +78,20 @@ bool initializeDeviceState() noexcept {
  layout.bridgePosition=p;p+=stringCount;
  layout.bridgeVelocity=p;p+=stringCount;
  layout.bridgeForce=p;p+=stringCount;
+ layout.hammerReflection=p;p+=stringCount;
+ layout.bridgeReflection=p;p+=stringCount;
+ layout.hammerExcitation=p;p+=stringCount;
+ layout.bridgeExcitation=p;p+=stringCount;
+ layout.pickupOutput=p;p+=stringCount;
  layout.soundboardPosition=p;p+=modes;
  layout.soundboardVelocity=p;p+=modes;
  layout.modeOmega=p;p+=modes;
  layout.modeDamping=p;p+=modes;
  layout.modeMass=p;p+=modes;
  layout.bridgeShape=p;
+ auto* integers=reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(memory)+floatCount*sizeof(float));
+ layout.delayLength=integers;
+ layout.cursor=integers+stringCount;
  stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stateUsers=1;
  return true;
 }
