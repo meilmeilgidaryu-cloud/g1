@@ -33,7 +33,10 @@ jobs:
           where.exe cl
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON
+        run: |
+          $rc = (Get-Command rc.exe -ErrorAction Stop).Source
+          Write-Host "Using Windows Resource Compiler: $rc"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON "-DCMAKE_RC_COMPILER=$rc"
       - name: Build VST3 and Standalone
         shell: pwsh
         run: cmake --build build --config Release --parallel
