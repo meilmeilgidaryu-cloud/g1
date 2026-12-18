@@ -64,9 +64,11 @@ private:
         }
 
         if (!g1::engine::initializeDeviceState()) {
+            g1::gpu::shutdown();
             status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
             return;
         }
+        gpuResourcesAcquired = true;
         const auto device = g1::gpu::queryDevice();
         const auto engine = g1::engine::queryState();
         status.setText(juce::String::formatted(
@@ -89,8 +91,10 @@ private:
 G1AudioProcessor::~G1AudioProcessor()
 {
 #if G1_HAS_CUDA
-    g1::engine::shutdownDeviceState();
-    g1::gpu::shutdown();
+    if (gpuResourcesAcquired) {
+        g1::engine::shutdownDeviceState();
+        g1::gpu::shutdown();
+    }
 #endif
 }
 
