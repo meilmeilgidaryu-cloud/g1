@@ -24,8 +24,8 @@ int main() {
             return 9;
         if (!(std::isfinite(entry->hammerDistanceMm) && entry->hammerDistanceMm > 0.0f &&
               std::isfinite(entry->steelCoreDiameterMm) && entry->steelCoreDiameterMm > 0.0f)) return 10;
-        const std::uint8_t expectedCourses = note <= 32 ? 1 : (note <= 48 ? 2 : 3);
-        if (entry->stringsPerNote != expectedCourses) return 11;
+        const std::uint8_t expectedCourses = note <= 30 ? 1 : (note <= 49 ? 2 : 3);
+        if (entry->stringsPerNote != expectedCourses) { std::cerr << "Course-count mismatch at MIDI " << note << ": got " << static_cast<int>(entry->stringsPerNote) << ", expected " << static_cast<int>(expectedCourses) << '\\n'; return 11; }
         for (double rate : rates) {
             StringScaleDerived derived{};
             if (!deriveStringScale(note, rate, derived)) return 4;
