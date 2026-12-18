@@ -30,16 +30,19 @@ public:
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
     bool& gpuResourcesAcquiredState() noexcept { return gpuResourcesAcquired; }
+    juce::MidiKeyboardState& midiKeyboardState() noexcept { return keyboardState; }
     double currentSampleRateForGpu() const noexcept { return currentSampleRate; }
     std::uint64_t renderedBlockCount() const noexcept { return modelWorker.renderedBlockCount(); }
     std::uint64_t audioUnderrunFrameCount() const noexcept { return modelWorker.audioUnderrunFrameCount(); }
     std::uint64_t renderFailureCount() const noexcept { return modelWorker.renderFailureCount(); }
+    std::uint64_t outputOverflowCount() const noexcept { return modelWorker.outputOverflowCount(); }
     std::uint32_t activeModelVoiceCount() const noexcept { return modelWorker.activeVoiceCount(); }
 private:
     // Internal audio and model state: FP32 only.
     double currentSampleRate = 96000.0;
     int maximumBlockSize = 0;
     bool gpuResourcesAcquired = false;
+    juce::MidiKeyboardState keyboardState;
 
     // Fixed-size MIDI bookkeeping: no allocation or locking in processBlock.
     struct VoiceSlot {

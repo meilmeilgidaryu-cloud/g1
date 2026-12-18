@@ -3,13 +3,13 @@
 #include "GpuPianoState.h"
 
 namespace {
-class G1AudioProcessorEditor final : public juce::AudioProcessorEditor
+class G1AudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit G1AudioProcessorEditor(G1AudioProcessor& processor)
-        : juce::AudioProcessorEditor(processor), owner(processor)
+        : juce::AudioProcessorEditor(processor), owner(processor), keyboard(owner.midiKeyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard)
     {
-        setSize(480, 190);
+        setSize(760, 300);
         title.setText("g1 Physical Piano - GPU backend", juce::dontSendNotification);
         title.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(title);
@@ -24,11 +24,30 @@ public:
         initializeButton.onClick = [this] { initializeGpu(); };
         addAndMakeVisible(initializeButton);
 
+        keyboard.setAvailableRange(21, 108);
+        keyboard.setKeyWidth(16.0f);
+        addAndMakeVisible(keyboard);
+        diagnostics.setText("MIDI 0 | rendered 0 | underrun 0 | CUDA failures 0", juce::dontSendNotification);
+        diagnostics.setJustificationType(juce::Justification::centredLeft);
+        addAndMakeVisible(diagnostics);
+        startTimerHz(4);
+
         status.setText("GPU is not initialized. CUDA context and VRAM remain unused.",
                        juce::dontSendNotification);
         status.setJustificationType(juce::Justification::centredLeft);
         status.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
         addAndMakeVisible(status);
+    }
+
+    ~G1AudioProcessorEditor() override { stopTimer(); }
+
+    void timerCallback() override
+    {
+        diagnostics.setText(juce::String::formatted("GPU voices %u | rendered blocks %llu | underrun frames %llu | render failures %llu",
+            owner.activeModelVoiceCount(),
+            static_cast<unsigned long long>(owner.renderedBlockCount()),
+            static_cast<unsigned long long>(owner.audioUnderrunFrameCount()),
+            static_cast<unsigned long long>(owner.renderFailureCount())), juce::dontSendNotification);
     }
 
     void paint(juce::Graphics& g) override
@@ -45,7 +64,11 @@ public:
         area.removeFromTop(8);
         initializeButton.setBounds(area.removeFromTop(32).removeFromLeft(160));
         area.removeFromTop(8);
-        status.setBounds(area.removeFromTop(48));
+        status.setBounds(area.removeFromTop(42));
+        area.removeFromTop(6);
+        diagnostics.setBounds(area.removeFromTop(24));
+        area.removeFromTop(8);
+        keyboard.setBounds(area.removeFromTop(100));
     }
 
 private:
@@ -91,8 +114,9 @@ private:
     }
 
     G1AudioProcessor& owner;
-    juce::Label title, status;
+    juce::Label title, status, diagnostics;
     juce::ComboBox budgetSelector;
+    juce::MidiKeyboardComponent keyboard;
     juce::TextButton initializeButton;
 };
 } // namespace
@@ -249,6 +273,8 @@ void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
 {
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused(currentSampleRate, maximumBlockSize);
+    if (buffer.getNumSamples() > 0)
+        keyboardState.processNextMidiBuffer(midi, 0, buffer.getNumSamples(), true);
 
     // Drain previously rendered audio in bounded chunks. Hosts may supply
     // blocks larger than the CUDA worker's staging capacity.

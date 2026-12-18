@@ -60,6 +60,10 @@ public:
     {
         return renderFailures.load(std::memory_order_relaxed);
     }
+    std::uint64_t outputOverflowCount() const noexcept
+    {
+        return outputOverflows.load(std::memory_order_relaxed);
+    }
 
     int readAudio(float* destination, int frames) noexcept
     {
