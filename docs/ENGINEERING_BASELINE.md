@@ -2,7 +2,7 @@
 
 ## Fixed hardware
 - NVIDIA GTX 1050, Pascal compute capability 6.1 (SM 6.1).
-- Windows 10/11 x64, Visual Studio 2022 MSVC v143, CUDA Toolkit 12.6.x.
+- Windows 10/11 x64, Visual Studio 2022 MSVC v143, CUDA Toolkit version must match the installed self-hosted runner toolchain; the current Windows build job verifies the installed CUDA compiler before configuring.
 - Compile CUDA for sm_61. Do not silently change the target GPU architecture.
 
 ## Precision contract — mandatory
@@ -10,7 +10,7 @@
 
 ## Runtime budgets
 - 256-voice target polyphony.
-- VRAM budget 768 MiB default; user-selectable ceiling 1536 MiB.
+- Hard VRAM ceiling: 512 MiB. UI exposes 256 MiB and 512 MiB budgets; no configuration may exceed 512 MiB.
 - No CUDA context or VRAM allocation during app/plugin startup.
 - Explicit activation initializes CUDA; deactivation releases GPU resources.
 - Audio callback must never block waiting for CUDA.
@@ -23,7 +23,7 @@ Digital waveguides for strings, nonlinear hammer/string interaction, bidirection
 ## Validation
 Do not claim 256-voice dropout-free operation until measured on the actual GTX 1050 runner. Record sample rate, block size, CUDA kernel/transfer latency, callback deadline misses, dropout count and VRAM use.
 
-Current processor is a silent compile scaffold, not a playable piano. Physical-model synthesis and an enforcing VRAM allocator remain to be implemented.
+Current processor is a silent compile scaffold, not a playable piano. The processor intentionally remains silent. A complete physical-model renderer, MIDI voice allocation, and realtime-safe audio transport remain to be implemented.
 
 ## Current implementation checkpoint
 - The CUDA backend enforces its configured VRAM budget for g1-owned allocations.
@@ -58,3 +58,12 @@ Current processor is a silent compile scaffold, not a playable piano. Physical-m
 - Maxwell branch memory is advanced analytically for constant compression velocity over each diagnostic step, producing rate-dependent loading/unloading hysteresis.
 - All seven coefficient arrays are mandatory, finite, and range-checked before upload; no guessed felt constants are supplied. This parameterized primitive is not calibrated to a named piano and is not yet connected to MIDI/rendering.
 - The host step API is synchronous and diagnostic-only; realtime audio integration remains unfinished.
+
+
+## Reciprocal coupled waveguide checkpoint
+- Added `stepCoupledWaveguides`, a synchronous CUDA diagnostic step that advances all 768 string waveguides against one shared 96-mode soundboard state.
+- Each string requires a measured positive characteristic transverse-wave impedance `sqrt(tension * linear_density)`, a bridge reflection coefficient, and calibrated shared-board modal data. Missing or invalid impedance is rejected; no synthetic defaults are inserted.
+- The bridge boundary uses the incident traveling wave and projected global board displacement. The string reaction load is accumulated into the global modal force projection, and the updated modal displacement and velocity are projected back to every bridge.
+- The kernel is a first staggered reciprocal-coupling primitive, not yet a numerically validated piano model. Its sign convention, energy behavior, timestep sensitivity, and stability still require controlled reference tests.
+- The API performs synchronous host/device transfers and is diagnostic/offline only. It is not connected to JUCE `processBlock`; hammer-contact output is also not yet mapped into its excitation input.
+- No named-piano calibration dataset is currently present. Do not claim calibrated piano timbre or playable audio until measured string, hammer, bridge and soundboard parameters are integrated and validated.
