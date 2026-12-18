@@ -53,6 +53,10 @@ public:
 private:
     void initializeGpu()
     {
+        if (gpuResourcesAcquired) {
+            status.setText("GPU resources are already acquired by this plugin instance.", juce::dontSendNotification);
+            return;
+        }
 #if G1_HAS_CUDA
         const auto selectedBudget = static_cast<std::uint32_t>(budgetSelector.getSelectedId());
         const auto result = g1::gpu::initialize(selectedBudget);
