@@ -58,8 +58,15 @@ bool stepHammerCoupledWaveguides(const float* compression, const float* compress
 // Worker-thread block renderer. Inputs are frame-major [frame * 768 + stringLane];
 // outputs one mono FP32 sample per frame. Never call from the audio callback.
 inline constexpr std::uint32_t maximumRenderBlockFrames = 2048;
+struct RenderDiagnostics {
+    float maxHammerContactForce{};
+    float maxStringPickup{};
+    float maxBridgeReactionForce{};
+    float maxSoundboardDisplacement{};
+};
 bool renderCoupledBlock(const float* hammerCompressionFrames, const float* hammerVelocityFrames,
-                        float* monoOutput, std::uint32_t frameCount, float dtSeconds) noexcept;
+                        float* monoOutput, std::uint32_t frameCount, float dtSeconds,
+                        RenderDiagnostics* diagnostics = nullptr) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
 }
