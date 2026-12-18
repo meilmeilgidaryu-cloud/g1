@@ -665,12 +665,18 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  if(cudaMemcpy(layout.renderCompressionFrames,compressionFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.renderVelocityFrames,velocityFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess)
    return false;
- int device=0,cooperative=0,multiprocessors=0;
+ int device=0,cooperative=0,multiprocessors=0,activeBlocksPerSm=0;
  if(cudaGetDevice(&device)!=cudaSuccess ||
     cudaDeviceGetAttribute(&cooperative,cudaDevAttrCooperativeLaunch,device)!=cudaSuccess ||
     cudaDeviceGetAttribute(&multiprocessors,cudaDevAttrMultiProcessorCount,device)!=cudaSuccess ||
-    cooperative==0 || multiprocessors<=0) return false;
- const std::uint32_t gridBlocks=static_cast<std::uint32_t>(std::min(multiprocessors,static_cast<int>(maximumRenderGridBlocks)));
+    cooperative==0 || multiprocessors<=0 ||
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&activeBlocksPerSm,
+      renderCoupledBlockKernel,renderThreadsPerBlock,0)!=cudaSuccess ||
+    activeBlocksPerSm<=0) return false;
+ // Cooperative grids must be resident in full. Size the persistent grid from
+ // the kernel's measured occupancy, not merely one CTA per SM.
+ const auto residentBlocks=static_cast<std::uint32_t>(multiprocessors*activeBlocksPerSm);
+ const std::uint32_t gridBlocks=std::min(residentBlocks,maximumRenderGridBlocks);
  RenderKernelParams params{
    layout.renderCompressionFrames,layout.renderVelocityFrames,
    layout.hammerQ1,layout.hammerQ2,layout.hammerK1,layout.hammerK3,layout.hammerC0,
