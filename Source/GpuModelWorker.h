@@ -52,6 +52,18 @@ public:
     {
         return renderedBlocks.load(std::memory_order_relaxed);
     }
+    std::uint64_t audioUnderrunFrameCount() const noexcept
+    {
+        return underrunFrames.load(std::memory_order_relaxed);
+    }
+    std::uint64_t renderFailureCount() const noexcept
+    {
+        return renderFailures.load(std::memory_order_relaxed);
+    }
+    std::uint32_t activeVoiceCount() const noexcept
+    {
+        return activeVoices.load(std::memory_order_relaxed);
+    }
 
     int readAudio(float* destination, int frames) noexcept
     {
@@ -63,6 +75,9 @@ public:
         for (std::uint32_t i = 0; i < count; ++i)
             destination[i] = audioSamples[(read + i) & (audioCapacity - 1u)];
         audioRead.store(read + count, std::memory_order_release);
+        if (count < static_cast<std::uint32_t>(frames))
+            underrunFrames.fetch_add(static_cast<std::uint32_t>(frames) - count,
+                                      std::memory_order_relaxed);
         return static_cast<int>(count);
     }
 
@@ -93,6 +108,9 @@ private:
     alignas(64) std::atomic<std::uint64_t> audioWrite{0};
     alignas(64) std::atomic<std::uint64_t> audioRead{0};
     std::atomic<std::uint64_t> renderedBlocks{0};
+    std::atomic<std::uint64_t> underrunFrames{0};
+    std::atomic<std::uint64_t> renderFailures{0};
+    std::atomic<std::uint64_t> outputOverflows{0};
 
     bool writeAudio(const float* source, std::uint32_t frames) noexcept
     {
@@ -149,12 +167,16 @@ private:
             }
         }
         while (eventIndex < eventCount) apply(events[eventIndex++]);
-        if (g1::engine::queryState().allocated &&
-            g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
-                                           outputFrames.data(), frames, 1.0f / sr)) {
-            if (writeAudio(outputFrames.data(), frames))
-                renderedBlocks.fetch_add(1, std::memory_order_relaxed);
+        if (!g1::engine::queryState().allocated ||
+            !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
+                                            outputFrames.data(), frames, 1.0f / sr)) {
+            renderFailures.fetch_add(1, std::memory_order_relaxed);
+            return;
         }
+        if (writeAudio(outputFrames.data(), frames))
+            renderedBlocks.fetch_add(1, std::memory_order_relaxed);
+        else
+            outputOverflows.fetch_add(1, std::memory_order_relaxed);
     }
 
     void run() override
