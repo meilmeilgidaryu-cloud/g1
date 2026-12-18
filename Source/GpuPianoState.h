@@ -40,6 +40,9 @@ StateInfo queryState() noexcept;
 bool uploadSoundboardCalibration(const SoundboardCalibration& calibration) noexcept;
 bool uploadStringCalibration(const StringCalibration& calibration) noexcept;
 bool uploadHammerCalibration(const HammerCalibration& calibration) noexcept;
+// Configure one reserved three-string voice slot from the published instrument scale.
+// Reflection and hammer-contact seeds are analytical estimates, not measurements.
+bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sampleRate) noexcept;
 // Offline/diagnostic synchronous step; compression is nonnegative and dt is seconds.
 bool stepHammerContact(const float* compression, const float* compressionVelocity, float* contactForce, float dtSeconds) noexcept;
 bool stepStringWaveguides(const float* hammerExcitation, const float* bridgeExcitation, float* bridgeTravelingWave) noexcept;

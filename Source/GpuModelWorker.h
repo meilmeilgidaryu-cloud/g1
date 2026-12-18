@@ -1,6 +1,7 @@
 #pragma once
 #include "MidiEventQueue.h"
 #include "VoiceStringLayout.h"
+#include "GpuPianoState.h"
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
@@ -78,6 +79,10 @@ private:
                 target = &voices[0];
 
             const auto slot = static_cast<std::uint32_t>(target - voices.data());
+            // Configure the note's three reserved GPU string lanes on this worker thread.
+            // The audio callback never enters CUDA or takes the model-state mutex.
+            if (g1::engine::queryState().allocated)
+                g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note), 96000.0);
             g1::physics::VoiceStringLayout layout{};
             if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
                 *target = {};

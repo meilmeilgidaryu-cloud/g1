@@ -1,5 +1,6 @@
 #include "GpuPianoState.h"
 #include "GpuBackend.h"
+#include "PianoScale.h"
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <cmath>
@@ -242,6 +243,52 @@ bool uploadStringCalibration(const StringCalibration& c) noexcept {
     cudaMemset(layout.bridgeIncidentPrevious,0,stringCount*sizeof(float))!=cudaSuccess)
     return false;
  stringsCalibrated=true;
+ return true;
+}
+bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sampleRate) noexcept {
+ if(voiceSlot>=voices) return false;
+ g1::physics::StringScaleDerived derived{};
+ const auto* scale=g1::physics::findPianoScale(midiNote);
+ if(!scale||!g1::physics::deriveStringScale(midiNote,sampleRate,derived)) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock) return false;
+ constexpr float hammerReflectionEstimate=0.995f;
+ constexpr float bridgeReflectionEstimate=0.985f;
+ constexpr float effectiveHammerMassKg=0.008f;
+ constexpr float dampingRatioEstimate=0.35f;
+ constexpr float referenceCompressionMetres=0.001f;
+ const float omega=6.2831853071795864769f*scale->frequencyHz;
+ const float stiffness=omega*omega*effectiveHammerMassKg;
+ const float cubic=0.15f*stiffness/(referenceCompressionMetres*referenceCompressionMetres);
+ const float damping=2.0f*dampingRatioEstimate*sqrtf(stiffness*effectiveHammerMassKg);
+ const std::uint32_t first=voiceSlot*stringsPerVoice;
+ for(std::uint32_t i=0;i<stringsPerVoice;++i) {
+   const std::uint32_t lane=first+i;
+   const float h=hammerReflectionEstimate;
+   const float b=bridgeReflectionEstimate;
+   const float z=derived.characteristicImpedanceNsPerMetre;
+   const float k1=stiffness, k3=cubic, c0=damping;
+   const float km1=0.25f*stiffness, tau1=0.002f;
+   const float km2=0.10f*stiffness, tau2=0.012f;
+   const auto offset=static_cast<std::size_t>(lane);
+   if(cudaMemcpy(layout.delayLength+offset,&derived.roundTripDelaySamples,sizeof(std::uint32_t),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerReflection+offset,&h,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.bridgeReflection+offset,&b,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.bridgeImpedance+offset,&z,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerK1+offset,&k1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerK3+offset,&k3,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerC0+offset,&c0,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerKMaxwell1+offset,&km1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerTau1+offset,&tau1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerKMaxwell2+offset,&km2,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemcpy(layout.hammerTau2+offset,&tau2,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+      cudaMemset(layout.hammerQ1+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.hammerQ2+offset,0,sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.cursor+offset,0,sizeof(std::uint32_t))!=cudaSuccess||
+      cudaMemset(layout.forward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess||
+      cudaMemset(layout.backward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess)
+      return false;
+ }
  return true;
 }
 bool stepStringWaveguides(const float* hammer,const float* bridge,float* output) noexcept {
