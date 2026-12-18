@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         name: Checkout
+      - uses: ilammy/msvc-dev-cmd@v1
+        name: Initialize MSVC 2022 x64 environment
+        with:
+          arch: x64
       - name: Verify toolchain and GPU
         shell: pwsh
         run: |
@@ -26,6 +30,7 @@ jobs:
           nvcc --version
           nvidia-smi
           if ($LASTEXITCODE -ne 0) { throw "NVIDIA driver/toolkit check failed" }
+          where.exe cl
       - name: Configure
         shell: pwsh
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON
@@ -38,8 +43,9 @@ jobs:
           $version = "g1-${{ github.run_number }}-${{ github.sha }}"
           $out = "artifacts/$version"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Get-ChildItem build -Recurse -File | Where-Object { $_.Extension -eq ".exe" -or $_.Extension -eq ".vst3" } | ForEach-Object { Copy-Item $_.FullName $out -Recurse -Force }
-          if (!(Get-ChildItem $out -Recurse -File)) { throw "No plugin/app artifacts found" }
+          Get-ChildItem build -Recurse -File -Filter "*.exe" | ForEach-Object { Copy-Item $_.FullName $out -Force }
+          Get-ChildItem build -Recurse -Directory -Filter "*.vst3" | ForEach-Object { Copy-Item $_.FullName $out -Recurse -Force }
+          if (!(Get-ChildItem $out -Recurse -File)) { throw "No Standalone/VST3 outputs found" }
           "Build version: $version" | Set-Content "$out/BUILD_VERSION.txt"
       - uses: actions/upload-artifact@v4
         name: Upload versioned Windows artifacts
