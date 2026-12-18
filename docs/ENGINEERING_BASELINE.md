@@ -24,7 +24,7 @@ Digital waveguides for strings, nonlinear hammer/string interaction, bidirection
 ## Validation
 Do not claim 256-voice dropout-free operation until measured on the actual GTX 1050 runner. Record sample rate, block size, CUDA kernel/transfer latency, callback deadline misses, dropout count and VRAM use.
 
-Current processor is a silent compile scaffold, not a playable piano. The processor intentionally remains silent. A complete physical-model renderer, MIDI voice allocation, and realtime-safe audio transport remain to be implemented.
+Current processor is a silent compile scaffold, not a playable piano. The processor intentionally remains silent. Fixed-capacity 256-slot MIDI note allocation, note-off handling, sustain pedal, all-notes-off and all-sound-off bookkeeping are implemented without heap allocation or locking in the callback. A calibrated physical-model renderer and realtime-safe GPU audio transport remain to be implemented.
 
 ## Current implementation checkpoint
 - The CUDA backend enforces its configured VRAM budget for g1-owned allocations.
@@ -36,13 +36,13 @@ Current processor is a silent compile scaffold, not a playable piano. The proces
 - Added a 96-mode CUDA modal state integrator using an exact zero-order-hold state transition for under-, critically-, and over-damped oscillators. Each mode receives the sum of all 768 string bridge forces projected through a shared mode-shape matrix.
 - The same uploaded bridge-shape matrix projects global modal displacement back to every string bridge, so the coupling map is reciprocal in both directions.
 - Modal angular frequencies, damping, modal masses and bridge-shape coefficients must be supplied from a measured/calibrated instrument dataset. The engine deliberately supplies no guessed modal values.
-- The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. MIDI voice allocation and asynchronous audio transport remain unfinished.
+- The synchronous calibration/step API is diagnostic/offline only and must not be called from JUCE's realtime audio callback. The fixed-capacity MIDI voice allocator is implemented; asynchronous audio transport and mapping allocated voices to physical hammer/string states remain unfinished.
 
 ## Bidirectional string waveguide kernel checkpoint
 - Added a CUDA one-sample stepping kernel for 768 independent bidirectional delay-line strings.
 - Each string has a separately uploaded delay length and hammer/bridge reflection coefficient; coefficients are validated and there are no generated defaults.
 - The kernel exchanges traveling-wave values at the hammer and bridge boundaries and reports the bridge-end traveling-wave sum.
-- This is a low-level stepping primitive, not yet a calibrated complete string model: dispersion/loss filters, nonlinear hammer contact, measured instrument parameter tables, MIDI voice allocation, and realtime-safe asynchronous audio transport are still required.
+- This is a low-level stepping primitive, not yet a calibrated complete string model: dispersion/loss filters, nonlinear hammer contact, measured instrument parameter tables, mapping MIDI voice slots to the string state, and realtime-safe asynchronous audio transport are still required.
 - The exposed host API uses synchronous transfers and is diagnostic only; it is not wired into processBlock.
 
 

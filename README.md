@@ -21,4 +21,4 @@ cmake --build build --config Release
 
 JUCE 8.0.6 is pinned through CMake FetchContent. CUDA is enabled when a compatible toolkit is found.
 
-**Status:** initial compile scaffold only. The processor is intentionally silent; the CUDA physical-model diagnostic kernels compile, but MIDI rendering, measured piano calibration, realtime-safe GPU transport, and audible synthesis are not yet implemented or validated.
+**Status:** MIDI input is now tracked by a fixed 256-slot allocator (including sustain and channel-wide note controls), with no heap allocation or mutex in the audio callback. The processor remains intentionally silent: physical hammer/string activation, measured piano calibration, realtime-safe GPU transport, and audible synthesis are not yet implemented or validated.

@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
+#include <cstdint>
 
 class G1AudioProcessor final : public juce::AudioProcessor
 {
@@ -29,5 +31,19 @@ private:
     double currentSampleRate = 96000.0;
     int maximumBlockSize = 0;
     bool gpuResourcesAcquired = false;
+
+    // Fixed-size MIDI bookkeeping: no allocation or locking in processBlock.
+    struct VoiceSlot {
+        int note = -1;
+        int channel = 0;
+        float velocity = 0.0f;
+        std::uint64_t age = 0;
+        bool active = false;
+        bool keyDown = false;
+    };
+    std::array<VoiceSlot, 256> voiceSlots{};
+    std::array<bool, 16> sustainPedal{};
+    std::uint64_t voiceAge = 0;
+    void handleMidiMessage(const juce::MidiMessage& message) noexcept;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(G1AudioProcessor)
 };

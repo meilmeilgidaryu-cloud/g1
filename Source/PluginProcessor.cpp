@@ -117,11 +117,95 @@ void G1AudioProcessor::releaseResources()
     // GPU initialization is user-controlled; do not reset a host-shared CUDA context.
 }
 
+void G1AudioProcessor::handleMidiMessage(const juce::MidiMessage& message) noexcept
+{
+    const int channel = juce::jlimit(1, 16, message.getChannel());
+    const auto channelIndex = static_cast<std::size_t>(channel - 1);
+
+    if (message.isController() && message.getControllerNumber() == 64) {
+        const bool pressed = message.getControllerValue() >= 64;
+        const bool wasPressed = sustainPedal[channelIndex];
+        sustainPedal[channelIndex] = pressed;
+        if (wasPressed && !pressed) {
+            for (auto& voice : voiceSlots)
+                if (voice.active && voice.channel == channel && !voice.keyDown)
+                    voice.active = false;
+        }
+        return;
+    }
+
+    if (message.isAllSoundOff()) {
+        for (auto& voice : voiceSlots)
+            if (voice.active && voice.channel == channel)
+                voice = {};
+        return;
+    }
+
+    if (message.isAllNotesOff()) {
+        for (auto& voice : voiceSlots) {
+            if (voice.active && voice.channel == channel) {
+                voice.keyDown = false;
+                if (!sustainPedal[channelIndex])
+                    voice.active = false;
+            }
+        }
+        return;
+    }
+
+    if (message.isNoteOn()) {
+        VoiceSlot* selected = nullptr;
+        // Prefer an unused slot, then the oldest released/sustained slot,
+        // and only then steal the oldest physically held note.
+        for (auto& voice : voiceSlots) {
+            if (!voice.active) { selected = &voice; break; }
+        }
+        if (selected == nullptr) {
+            for (auto& voice : voiceSlots) {
+                if (!voice.keyDown && (selected == nullptr || voice.age < selected->age))
+                    selected = &voice;
+            }
+        }
+        if (selected == nullptr) {
+            for (auto& voice : voiceSlots)
+                if (selected == nullptr || voice.age < selected->age)
+                    selected = &voice;
+        }
+        if (selected != nullptr) {
+            selected->note = message.getNoteNumber();
+            selected->channel = channel;
+            selected->velocity = message.getFloatVelocity();
+            selected->age = ++voiceAge;
+            selected->active = true;
+            selected->keyDown = true;
+        }
+        return;
+    }
+
+    if (message.isNoteOff()) {
+        VoiceSlot* oldestMatch = nullptr;
+        for (auto& voice : voiceSlots) {
+            if (voice.active && voice.keyDown && voice.channel == channel &&
+                voice.note == message.getNoteNumber() &&
+                (oldestMatch == nullptr || voice.age < oldestMatch->age))
+                oldestMatch = &voice;
+        }
+        if (oldestMatch != nullptr) {
+            oldestMatch->keyDown = false;
+            if (!sustainPedal[channelIndex])
+                oldestMatch->active = false;
+        }
+    }
+}
+
 void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    juce::ignoreUnused(midi, currentSampleRate, maximumBlockSize);
-    // Keep output explicitly silent until the physical-model renderer is implemented.
+    juce::ignoreUnused(currentSampleRate, maximumBlockSize);
+    for (const auto metadata : midi)
+        handleMidiMessage(metadata.getMessage());
+
+    // MIDI allocation is now deterministic and fixed-capacity, but the
+    // calibrated GPU renderer is not yet attached: never substitute a CPU oscillator.
     buffer.clear();
 }
 
