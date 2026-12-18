@@ -292,7 +292,7 @@ void G1AudioProcessor::enqueueModelMidiEvent(const juce::MidiMessage& message,
     hostMidiEvents.fetch_add(1, std::memory_order_relaxed);
     if (message.isNoteOn()) hostMidiNoteOns.fetch_add(1, std::memory_order_relaxed);
     if (message.isNoteOff()) hostMidiNoteOffs.fetch_add(1, std::memory_order_relaxed);
-    if (!modelMidiQueue.tryPush(event)) {
+    if (!modelMidiQueue->tryPush(event)) {
         droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
         hostQueuePushFailures.fetch_add(1, std::memory_order_relaxed);
     }
@@ -342,7 +342,7 @@ void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
             g1::audio::MidiEvent boundary{};
             boundary.type = static_cast<std::uint8_t>(g1::audio::MidiEventType::renderBlock);
             boundary.frameCount = static_cast<std::uint32_t>(chunkFrames);
-            if (!modelMidiQueue.tryPush(boundary))
+            if (!modelMidiQueue->tryPush(boundary))
                 droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
         }
     }
