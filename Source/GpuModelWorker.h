@@ -10,6 +10,7 @@
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <cstring>
 
 // Dedicated non-audio thread owns the model-side MIDI state. The audio
 // callback remains the sole producer of the SPSC queue.
@@ -114,6 +115,12 @@ private:
     std::atomic<std::uint64_t> underrunFrames{0};
     std::atomic<std::uint64_t> renderFailures{0};
     std::atomic<std::uint64_t> outputOverflows{0};
+    std::atomic<std::uint64_t> renderCommands{0}, eventsPerBlock{0};
+    std::atomic<std::uint64_t> noteOnSeen{0}, noteOnConfigured{0}, noteOnRejected{0};
+    std::atomic<std::uint64_t> noteOffSeen{0}, invalidChannels{0};
+    std::atomic<std::uint64_t> gpuUnavailableBlocks{0}, zeroInputBlocks{0}, nonZeroInputBlocks{0};
+    std::atomic<std::uint32_t> maxCompressionBits{0}, maxVelocityBits{0};
+    std::atomic<std::uint64_t> lastDiagnosticBlock{0};
 
     bool writeAudio(const float* source, std::uint32_t frames) noexcept
     {
@@ -133,13 +140,21 @@ private:
         if (frames == 0 || frames > g1::engine::maximumRenderBlockFrames) return;
         // MIDI may arrive before the user initializes the CUDA backend.
         // Do not issue a doomed render or count it as a synthesis failure.
-        if (!g1::engine::queryState().allocated) return;
+        renderCommands.fetch_add(1, std::memory_order_relaxed);
+        eventsPerBlock.fetch_add(eventCount, std::memory_order_relaxed);
+        for (std::uint32_t i = 0; i < eventCount; ++i) {
+            const auto t = static_cast<g1::audio::MidiEventType>(events[i].type);
+            if (t == g1::audio::MidiEventType::noteOn) noteOnSeen.fetch_add(1, std::memory_order_relaxed);
+            if (t == g1::audio::MidiEventType::noteOff) noteOffSeen.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (!g1::engine::queryState().allocated) { gpuUnavailableBlocks.fetch_add(1, std::memory_order_relaxed); return; }
         constexpr std::uint32_t lanes = g1::engine::maximumVoices * g1::engine::stringsPerVoice;
         const auto activeElements = static_cast<std::size_t>(frames) * lanes;
         std::fill_n(compressionFrames.data(), activeElements, 0.0f);
         std::fill_n(velocityFrames.data(), activeElements, 0.0f);
         std::fill_n(outputFrames.data(), frames, 0.0f);
         const float sr = static_cast<float>(sampleRate.load(std::memory_order_relaxed));
+        float blockMaxCompression = 0.0f, blockMaxVelocity = 0.0f;
         std::uint32_t eventIndex = 0;
         constexpr std::uint32_t maximumReleaseFrames = 12u * 96000u;
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
@@ -159,6 +174,8 @@ private:
                     const auto index = static_cast<std::size_t>(frame) * lanes + lane;
                     compressionFrames[index] = x;
                     velocityFrames[index] = v;
+                    blockMaxCompression = std::max(blockMaxCompression, std::abs(x));
+                    blockMaxVelocity = std::max(blockMaxVelocity, std::abs(v));
                 }
             }
             for (auto& voice : voices) {
@@ -173,6 +190,15 @@ private:
             }
         }
         while (eventIndex < eventCount) apply(events[eventIndex++]);
+        auto updateMax = [](std::atomic<std::uint32_t>& dst, float value) {
+            std::uint32_t bits = 0; std::memcpy(&bits, &value, sizeof(bits));
+            auto old = dst.load(std::memory_order_relaxed);
+            while (old < bits && !dst.compare_exchange_weak(old, bits, std::memory_order_relaxed)) {}
+        };
+        updateMax(maxCompressionBits, blockMaxCompression);
+        updateMax(maxVelocityBits, blockMaxVelocity);
+        if (blockMaxCompression > 0.0f || blockMaxVelocity > 0.0f) nonZeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
+        else zeroInputBlocks.fetch_add(1, std::memory_order_relaxed);
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
                                             outputFrames.data(), frames, 1.0f / sr)) {
@@ -202,6 +228,34 @@ private:
         else {
             const auto overflows = outputOverflows.fetch_add(1, std::memory_order_relaxed) + 1;
             G1SessionLog::write("Audio output ring overflow; count=" + juce::String(static_cast<juce::int64>(overflows)));
+        }
+        const auto blockNumber = renderedBlocks.load(std::memory_order_relaxed);
+        auto previous = lastDiagnosticBlock.load(std::memory_order_relaxed);
+        if (blockNumber >= previous + 128u && lastDiagnosticBlock.compare_exchange_strong(previous, blockNumber, std::memory_order_relaxed)) {
+            const auto state = g1::engine::queryState();
+            float maxC = 0.0f, maxV = 0.0f;
+            const auto cb = maxCompressionBits.load(std::memory_order_relaxed), vb = maxVelocityBits.load(std::memory_order_relaxed);
+            std::memcpy(&maxC, &cb, sizeof(maxC)); std::memcpy(&maxV, &vb, sizeof(maxV));
+            G1SessionLog::write("DIAG_SUMMARY blocks=" + juce::String(static_cast<juce::int64>(blockNumber))
+                + " renderCommands=" + juce::String(static_cast<juce::int64>(renderCommands.load()))
+                + " events=" + juce::String(static_cast<juce::int64>(eventsPerBlock.load()))
+                + " noteOnSeen=" + juce::String(static_cast<juce::int64>(noteOnSeen.load()))
+                + " noteOnConfigured=" + juce::String(static_cast<juce::int64>(noteOnConfigured.load()))
+                + " noteOnRejected=" + juce::String(static_cast<juce::int64>(noteOnRejected.load()))
+                + " noteOff=" + juce::String(static_cast<juce::int64>(noteOffSeen.load()))
+                + " invalidChannels=" + juce::String(static_cast<juce::int64>(invalidChannels.load()))
+                + " gpuUnavailableBlocks=" + juce::String(static_cast<juce::int64>(gpuUnavailableBlocks.load()))
+                + " activeVoices=" + juce::String(activeVoices.load())
+                + " zeroInputBlocks=" + juce::String(static_cast<juce::int64>(zeroInputBlocks.load()))
+                + " nonZeroInputBlocks=" + juce::String(static_cast<juce::int64>(nonZeroInputBlocks.load()))
+                + " maxCompression=" + juce::String(maxC, 12) + " maxVelocity=" + juce::String(maxV, 12)
+                + " renderFailures=" + juce::String(static_cast<juce::int64>(renderFailures.load()))
+                + " outputOverflows=" + juce::String(static_cast<juce::int64>(outputOverflows.load()))
+                + " underrunFrames=" + juce::String(static_cast<juce::int64>(underrunFrames.load()))
+                + " stateAllocated=" + juce::String(state.allocated ? 1 : 0)
+                + " stateBytes=" + juce::String(static_cast<juce::int64>(state.bytes))
+                + " voices=" + juce::String(state.voices) + " stringsPerVoice=" + juce::String(state.stringsPerVoice)
+                + " soundboardModes=" + juce::String(state.soundboardModes));
         }
     }
 
@@ -234,8 +288,7 @@ private:
         using g1::audio::MidiEventType;
         const auto type = static_cast<MidiEventType>(event.type);
         const auto channel = event.channel;
-        if (channel == 0 || channel > sustain.size())
-            return;
+        if (channel == 0 || channel > sustain.size()) { invalidChannels.fetch_add(1, std::memory_order_relaxed); return; }
 
         if (type == MidiEventType::noteOn) {
             Voice* target = nullptr;
@@ -259,13 +312,16 @@ private:
             if (!g1::engine::queryState().allocated ||
                 !g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note),
                     sampleRate.load(std::memory_order_relaxed))) {
+                noteOnRejected.fetch_add(1, std::memory_order_relaxed);
                 *target = {};
                 return;
             }
             g1::physics::VoiceStringLayout layout{};
             if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
+                noteOnRejected.fetch_add(1, std::memory_order_relaxed);
                 *target = {};
             } else {
+                noteOnConfigured.fetch_add(1, std::memory_order_relaxed);
                 *target = {};
                 target->note = event.note;
                 target->channel = channel;
