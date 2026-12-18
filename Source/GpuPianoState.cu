@@ -89,6 +89,15 @@ __global__ void stepHammerContactKernel(const float* compression,const float* ve
  const float trial=k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s];
  force[s]=fmaxf(0.0f,trial);
 }
+__global__ void convertHammerForceToWaveKernel(const float* contactForce,
+ const float* bridgeImpedance,float* displacementExcitation,float dt)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ // For two outgoing transverse waves, endpoint force = 2*Z*velocity.
+ // Integrate that boundary velocity over this step to obtain displacement amplitude.
+ displacementExcitation[s]=contactForce[s]*dt/(2.0f*bridgeImpedance[s]);
+}
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
 {
@@ -294,6 +303,37 @@ bool stepCoupledWaveguides(const float* hammerExcitation, float* bridgeTraveling
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock||!stringsCalibrated||!calibrated) return false;
  if(cudaMemcpy(layout.hammerExcitation,hammerExcitation,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+ stepCoupledWaveguidesKernel<<<(stringCount+127)/128,128>>>(layout.forward,layout.backward,
+  layout.delayLength,layout.cursor,layout.hammerReflection,layout.bridgeReflection,
+  layout.hammerExcitation,layout.bridgePosition,layout.bridgeVelocity,layout.bridgeImpedance,
+  layout.bridgeIncidentPrevious,layout.bridgeForce,layout.pickupOutput,dtSeconds);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ advanceModesKernel<<<1,128>>>(layout.bridgeForce,layout.bridgeShape,layout.modeOmega,
+  layout.modeDamping,layout.modeMass,layout.soundboardPosition,layout.soundboardVelocity,dtSeconds);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ projectBoardToBridgeKernel<<<(stringCount+127)/128,128>>>(layout.bridgeShape,
+  layout.soundboardPosition,layout.soundboardVelocity,layout.bridgePosition,layout.bridgeVelocity);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ return cudaMemcpy(bridgeTravelingWave,layout.pickupOutput,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
+}
+bool stepHammerCoupledWaveguides(const float* compression,const float* compressionVelocity,
+                                 float* bridgeTravelingWave,float dtSeconds) noexcept {
+ if(!compression||!compressionVelocity||!bridgeTravelingWave||
+    !std::isfinite(dtSeconds)||dtSeconds<=0.0f) return false;
+ for(unsigned s=0;s<stringCount;++s)
+  if(!std::isfinite(compression[s])||compression[s]<0.0f||
+     !std::isfinite(compressionVelocity[s])) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock||!stringsCalibrated||!calibrated||!hammerCalibrated) return false;
+ if(cudaMemcpy(layout.hammerCompressionInput,compression,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerVelocityInput,compressionVelocity,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+ stepHammerContactKernel<<<(stringCount+127)/128,128>>>(layout.hammerCompressionInput,layout.hammerVelocityInput,
+  layout.hammerK1,layout.hammerK3,layout.hammerC0,layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerQ1,
+  layout.hammerKMaxwell2,layout.hammerTau2,layout.hammerQ2,layout.hammerContactForce,dtSeconds);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ convertHammerForceToWaveKernel<<<(stringCount+127)/128,128>>>(layout.hammerContactForce,
+  layout.bridgeImpedance,layout.hammerExcitation,dtSeconds);
+ if(cudaGetLastError()!=cudaSuccess) return false;
  stepCoupledWaveguidesKernel<<<(stringCount+127)/128,128>>>(layout.forward,layout.backward,
   layout.delayLength,layout.cursor,layout.hammerReflection,layout.bridgeReflection,
   layout.hammerExcitation,layout.bridgePosition,layout.bridgeVelocity,layout.bridgeImpedance,
