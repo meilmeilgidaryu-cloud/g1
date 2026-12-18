@@ -70,7 +70,7 @@ private:
             status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
             return;
         }
-        if (!g1::engine::initializeAnalyticalCalibration(96000.0)) {
+        if (!g1::engine::initializeAnalyticalCalibration(owner.currentSampleRateForGpu())) {
             g1::engine::shutdownDeviceState();
             g1::gpu::shutdown();
             status.setText("GPU memory allocated, but analytical string/soundboard initialization failed.", juce::dontSendNotification);
@@ -116,6 +116,7 @@ void G1AudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
     maximumBlockSize = samplesPerBlock;
+    modelWorker.setSampleRate(sampleRate);
 }
 
 void G1AudioProcessor::releaseResources()

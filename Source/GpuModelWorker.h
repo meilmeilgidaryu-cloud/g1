@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cmath>
 
 // Dedicated non-audio thread owns the model-side MIDI state. The audio
 // callback remains the sole producer of the SPSC queue.
@@ -31,6 +32,12 @@ public:
     std::uint64_t consumedEventCount() const noexcept
     {
         return consumedEvents.load(std::memory_order_relaxed);
+    }
+
+    void setSampleRate(double value) noexcept
+    {
+        if (std::isfinite(value) && value >= 44100.0 && value <= 96000.0)
+            sampleRate.store(value, std::memory_order_relaxed);
     }
 
 private:
@@ -82,7 +89,8 @@ private:
             // Configure the note's three reserved GPU string lanes on this worker thread.
             // The audio callback never enters CUDA or takes the model-state mutex.
             if (g1::engine::queryState().allocated)
-                g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note), 96000.0);
+                g1::engine::configureVoiceStringLanes(slot, static_cast<int>(event.note),
+                    sampleRate.load(std::memory_order_relaxed));
             g1::physics::VoiceStringLayout layout{};
             if (!g1::physics::makeVoiceStringLayout(slot, static_cast<int>(event.note), layout)) {
                 *target = {};
@@ -130,6 +138,7 @@ private:
     g1::audio::RealtimeMidiQueue& queue;
     std::array<Voice, 256> voices{};
     std::array<bool, 16> sustain{};
+    std::atomic<double> sampleRate{96000.0};
     std::atomic<std::uint32_t> activeVoices{0};
     std::atomic<std::uint64_t> consumedEvents{0};
 };

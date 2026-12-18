@@ -30,6 +30,7 @@ public:
     void getStateInformation(juce::MemoryBlock&) override;
     void setStateInformation(const void*, int) override;
     bool& gpuResourcesAcquiredState() noexcept { return gpuResourcesAcquired; }
+    double currentSampleRateForGpu() const noexcept { return currentSampleRate; }
 private:
     // Internal audio and model state: FP32 only.
     double currentSampleRate = 96000.0;
