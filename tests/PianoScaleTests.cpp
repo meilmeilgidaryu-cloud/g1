@@ -19,6 +19,13 @@ int main() {
               entry->linearDensityGramsPerMetre > 0.0f &&
               entry->stringsPerNote >= 1 && entry->stringsPerNote <= 3)) return 3;
         previousFrequency = entry->frequencyHz;
+        const double expectedFrequency = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        if (std::abs(static_cast<double>(entry->frequencyHz) - expectedFrequency) / expectedFrequency > 0.002)
+            return 9;
+        if (!(std::isfinite(entry->hammerDistanceMm) && entry->hammerDistanceMm > 0.0f &&
+              std::isfinite(entry->steelCoreDiameterMm) && entry->steelCoreDiameterMm > 0.0f)) return 10;
+        const std::uint8_t expectedCourses = note <= 32 ? 1 : (note <= 48 ? 2 : 3);
+        if (entry->stringsPerNote != expectedCourses) return 11;
         for (double rate : rates) {
             StringScaleDerived derived{};
             if (!deriveStringScale(note, rate, derived)) return 4;
