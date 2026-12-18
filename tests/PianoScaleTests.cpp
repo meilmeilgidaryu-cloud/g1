@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 
 int main() {
     using namespace g1::physics;
@@ -59,25 +60,25 @@ int main() {
 
     // Fixed-capacity SPSC MIDI transport: empty, full, FIFO, and slot reuse.
     {
-        g1::audio::RealtimeMidiQueue queue;
+        auto queue = std::make_unique<g1::audio::RealtimeMidiQueue>();
         g1::audio::MidiEvent event{};
-        if (queue.tryPop(event)) return 15;
+        if (queue->tryPop(event)) return 15;
         for (std::size_t i = 0; i < g1::audio::midiQueueCapacity; ++i) {
             g1::audio::MidiEvent pushed{};
             pushed.sampleOffset = static_cast<std::uint32_t>(i);
             pushed.note = static_cast<std::uint8_t>(i % 128);
-            if (!queue.tryPush(pushed)) return 16;
+            if (!queue->tryPush(pushed)) return 16;
         }
-        if (queue.tryPush({})) return 17;
+        if (queue->tryPush({})) return 17;
         for (std::size_t i = 0; i < g1::audio::midiQueueCapacity; ++i) {
-            if (!queue.tryPop(event) || event.sampleOffset != i ||
+            if (!queue->tryPop(event) || event.sampleOffset != i ||
                 event.note != static_cast<std::uint8_t>(i % 128)) return 18;
         }
         if (queue.tryPop(event)) return 19;
         for (std::uint32_t i = 0; i < 3u * g1::audio::midiQueueCapacity; ++i) {
             g1::audio::MidiEvent pushed{};
             pushed.sampleOffset = i;
-            if (!queue.tryPush(pushed) || !queue.tryPop(event) ||
+            if (!queue->tryPush(pushed) || !queue.tryPop(event) ||
                 event.sampleOffset != i) return 20;
         }
     }
