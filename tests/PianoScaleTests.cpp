@@ -1,0 +1,39 @@
+#include "PianoScale.h"
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+int main() {
+    using namespace g1::physics;
+    const auto& table = pianoScale();
+    if (table.size() != 88) return 1;
+    float previousFrequency = 0.0f;
+    constexpr double rates[] = {44100.0, 48000.0, 96000.0};
+    for (int note = firstMidiNote; note <= lastMidiNote; ++note) {
+        const auto* entry = findPianoScale(note);
+        if (!entry) return 2;
+        if (!(std::isfinite(entry->frequencyHz) && entry->frequencyHz > previousFrequency &&
+              std::isfinite(entry->speakingLengthMm) && entry->speakingLengthMm > 0.0f &&
+              std::isfinite(entry->nominalTensionN) && entry->nominalTensionN > 0.0f &&
+              std::isfinite(entry->linearDensityGramsPerMetre) &&
+              entry->linearDensityGramsPerMetre > 0.0f &&
+              entry->stringsPerNote >= 1 && entry->stringsPerNote <= 3)) return 3;
+        previousFrequency = entry->frequencyHz;
+        for (double rate : rates) {
+            StringScaleDerived derived{};
+            if (!deriveStringScale(note, rate, derived)) return 4;
+            if (!(std::isfinite(derived.waveSpeedMetresPerSecond) &&
+                  derived.waveSpeedMetresPerSecond > 0.0f &&
+                  std::isfinite(derived.characteristicImpedanceNsPerMetre) &&
+                  derived.characteristicImpedanceNsPerMetre > 0.0f &&
+                  derived.roundTripDelaySamples >= 1 &&
+                  derived.roundTripDelaySamples <= 4096)) return 5;
+        }
+    }
+    if (findPianoScale(firstMidiNote - 1) || findPianoScale(lastMidiNote + 1)) return 6;
+    StringScaleDerived invalid{};
+    if (deriveStringScale(60, 192000.0, invalid)) return 7;
+    if (deriveStringScale(20, 48000.0, invalid)) return 8;
+    std::cout << "Validated 88 notes at 44.1/48/96 kHz; rejected 192 kHz and out-of-range MIDI.\n";
+    return 0;
+}
