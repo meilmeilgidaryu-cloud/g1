@@ -10,6 +10,16 @@ struct StringCalibration {
     const float* hammerReflection{};
     const float* bridgeReflection{};
 };
+struct HammerCalibration {
+    // Per-string SI coefficients for nonlinear spring + two Maxwell branches.
+    const float* linearStiffnessNPerM{};
+    const float* cubicStiffnessNPerM3{};
+    const float* instantaneousDampingNsPerM{};
+    const float* maxwellStiffness1NPerM{};
+    const float* maxwellRelaxation1Seconds{};
+    const float* maxwellStiffness2NPerM{};
+    const float* maxwellRelaxation2Seconds{};
+};
 struct SoundboardCalibration {
     // Arrays contain measured/calibrated values in SI units, mode-major:
     // omegaRadPerSecond[96], viscousDampingRatePerSecond[96] (coefficient in
@@ -26,7 +36,7 @@ StateInfo queryState() noexcept;
 // Calibration is mandatory before advancing the soundboard. bridgeShape is
 // the reciprocal projection used for both string-to-board and board-to-string coupling.
 bool uploadSoundboardCalibration(const SoundboardCalibration& calibration) noexcept;
-bool uploadStringCalibration(const StringCalibration& calibration) noexcept;
+bool uploadStringCalibration(const StringCalibration& calibration) noexcept;\nbool uploadHammerCalibration(const HammerCalibration& calibration) noexcept;\n// Offline/diagnostic synchronous step; compression is nonnegative and dt is seconds.\nbool stepHammerContact(const float* compression, const float* compressionVelocity, float* contactForce, float dtSeconds) noexcept;
 bool stepStringWaveguides(const float* hammerExcitation, const float* bridgeExcitation, float* bridgeTravelingWave) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
