@@ -46,6 +46,10 @@ bool stepStringWaveguides(const float* hammerExcitation, const float* bridgeExci
 // Reciprocal staggered GPU step: string waves load the shared board, whose motion drives each bridge boundary.
 // Requires measured string impedance, bridge reflection and soundboard modal calibration.
 bool stepCoupledWaveguides(const float* hammerExcitation, float* bridgeTravelingWave, float dtSeconds) noexcept;
+// Combined diagnostic step: nonlinear felt force -> string traveling-wave excitation -> shared board.
+// Compression and velocity are per-string SI inputs; requires both hammer and string calibration.
+bool stepHammerCoupledWaveguides(const float* compression, const float* compressionVelocity,
+                                 float* bridgeTravelingWave, float dtSeconds) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
 }
