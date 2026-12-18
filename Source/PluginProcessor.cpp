@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "GpuBackend.h"
+#include "GpuPianoState.h"
 
 namespace {
 class G1AudioProcessorEditor final : public juce::AudioProcessorEditor
@@ -62,13 +63,18 @@ private:
             return;
         }
 
+        if (!g1::engine::initializeDeviceState()) {
+            status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
+            return;
+        }
         const auto device = g1::gpu::queryDevice();
+        const auto engine = g1::engine::queryState();
         status.setText(juce::String::formatted(
-            "CUDA ready - SM %u.%u | budget %.0f MiB | free VRAM %.0f MiB. Renderer not connected.",
+            "CUDA SM %u.%u | %.0f MiB budget | %.1f MiB reserved. %u voices, shared %u-mode soundboard state allocated; renderer not connected.",
             device.computeMajor, device.computeMinor,
             static_cast<double>(device.budgetBytes) / (1024.0 * 1024.0),
-            static_cast<double>(device.freeBytes) / (1024.0 * 1024.0)),
-            juce::dontSendNotification);
+            static_cast<double>(device.reservedBytes) / (1024.0 * 1024.0),
+            engine.voices, engine.soundboardModes), juce::dontSendNotification);
 #else
         status.setText("This build has no CUDA backend.", juce::dontSendNotification);
 #endif
