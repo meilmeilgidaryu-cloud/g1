@@ -51,7 +51,14 @@ public:
             static_cast<unsigned long long>(owner.audioUnderrunFrameCount()),
             static_cast<unsigned long long>(owner.renderFailureCount()),
             static_cast<unsigned long long>(owner.outputOverflowCount())), juce::dontSendNotification);
-        if ((++diagnosticTicks % 4) == 0) G1SessionLog::write(diagnostics.getText());
+        if ((++diagnosticTicks % 4) == 0) {
+            G1SessionLog::write(diagnostics.getText()
+                + " | HOST_DIAG midiEvents=" + juce::String(static_cast<juce::int64>(owner.hostMidiEventCount()))
+                + " noteOn=" + juce::String(static_cast<juce::int64>(owner.hostMidiNoteOnCount()))
+                + " noteOff=" + juce::String(static_cast<juce::int64>(owner.hostMidiNoteOffCount()))
+                + " queuePushFailures=" + juce::String(static_cast<juce::int64>(owner.hostQueueFailureCount()))
+                + " processBlocks=" + juce::String(static_cast<juce::int64>(owner.hostProcessBlockCount())));
+        }
     }
 
     void paint(juce::Graphics& g) override
@@ -280,13 +287,19 @@ void G1AudioProcessor::enqueueModelMidiEvent(const juce::MidiMessage& message,
         return;
     }
 
-    if (!modelMidiQueue.tryPush(event))
+    hostMidiEvents.fetch_add(1, std::memory_order_relaxed);
+    if (message.isNoteOn()) hostMidiNoteOns.fetch_add(1, std::memory_order_relaxed);
+    if (message.isNoteOff()) hostMidiNoteOffs.fetch_add(1, std::memory_order_relaxed);
+    if (!modelMidiQueue.tryPush(event)) {
         droppedModelMidiEvents.fetch_add(1, std::memory_order_relaxed);
+        hostQueuePushFailures.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 void G1AudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    hostProcessBlocks.fetch_add(1, std::memory_order_relaxed);
     juce::ignoreUnused(currentSampleRate, maximumBlockSize);
     if (buffer.getNumSamples() > 0)
         keyboardState.processNextMidiBuffer(midi, 0, buffer.getNumSamples(), true);
