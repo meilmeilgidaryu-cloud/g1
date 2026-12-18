@@ -1,0 +1,50 @@
+name: g1 Windows Build
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ '**.md' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: g1-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-build:
+    runs-on: [self-hosted, g1]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        name: Checkout
+      - name: Verify toolchain and GPU
+        shell: pwsh
+        run: |
+          cmake --version
+          ninja --version
+          nvcc --version
+          nvidia-smi
+          if ($LASTEXITCODE -ne 0) { throw "NVIDIA driver/toolkit check failed" }
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON
+      - name: Build VST3 and Standalone
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+      - name: Stage versioned artifacts
+        shell: pwsh
+        run: |
+          $version = "g1-${{ github.run_number }}-${{ github.sha }}"
+          $out = "artifacts/$version"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Get-ChildItem build -Recurse -File | Where-Object { $_.Extension -eq ".exe" -or $_.Extension -eq ".vst3" } | ForEach-Object { Copy-Item $_.FullName $out -Recurse -Force }
+          if (!(Get-ChildItem $out -Recurse -File)) { throw "No plugin/app artifacts found" }
+          "Build version: $version" | Set-Content "$out/BUILD_VERSION.txt"
+      - uses: actions/upload-artifact@v4
+        name: Upload versioned Windows artifacts
+        with:
+          name: g1-windows-${{ github.run_number }}-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
