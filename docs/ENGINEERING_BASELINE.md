@@ -49,3 +49,5 @@ Current processor is a silent compile scaffold, not a playable piano. Physical-m
 - Replaced the explicit-Euler modal update with the closed-form damped-oscillator state transition under constant force over one step.
 - The update handles underdamped, critically damped, and overdamped parameter regimes without the timestep stability restriction of explicit Euler.
 - This improves numerical integration stability; it does not supply missing measured modal calibration or complete the audio renderer.
+
+- The overdamped transition uses its two real characteristic roots directly, avoiding an unstable `exp(-alpha*dt) * cosh(gamma*dt)` product for strongly overdamped modes.
