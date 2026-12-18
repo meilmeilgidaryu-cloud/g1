@@ -66,7 +66,7 @@ struct RenderDiagnostics {
 };
 bool renderCoupledBlock(const float* hammerCompressionFrames, const float* hammerVelocityFrames,
                         float* monoOutput, std::uint32_t frameCount, float dtSeconds,
-                        RenderDiagnostics* diagnostics = nullptr) noexcept;
+                        float outputNormalization, RenderDiagnostics* diagnostics = nullptr) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
 }
