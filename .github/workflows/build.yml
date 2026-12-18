@@ -43,7 +43,10 @@ jobs:
       - name: Build VST3 and Standalone
         shell: pwsh
         run: cmake --build build --config Release --parallel
-      - name: Run scale-data tests\n        shell: pwsh\n        run: ctest --test-dir build -C Release --output-on-failure\n      - name: Stage versioned artifacts
+      - name: Run scale-data tests
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Stage versioned artifacts
         shell: pwsh
         run: |
           $version = "g1-${{ github.run_number }}-${{ github.sha }}"
