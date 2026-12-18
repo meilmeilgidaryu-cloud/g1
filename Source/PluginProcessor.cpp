@@ -7,7 +7,7 @@ class G1AudioProcessorEditor final : public juce::AudioProcessorEditor
 {
 public:
     explicit G1AudioProcessorEditor(G1AudioProcessor& processor)
-        : juce::AudioProcessorEditor(processor)
+        : juce::AudioProcessorEditor(processor), owner(processor)
     {
         setSize(480, 190);
         title.setText("g1 Physical Piano - GPU backend", juce::dontSendNotification);
@@ -53,7 +53,7 @@ public:
 private:
     void initializeGpu()
     {
-        if (gpuResourcesAcquired) {
+        if (owner.gpuResourcesAcquiredState()) {
             status.setText("GPU resources are already acquired by this plugin instance.", juce::dontSendNotification);
             return;
         }
@@ -72,7 +72,7 @@ private:
             status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
             return;
         }
-        gpuResourcesAcquired = true;
+        owner.gpuResourcesAcquiredState() = true;
         const auto device = g1::gpu::queryDevice();
         const auto engine = g1::engine::queryState();
         status.setText(juce::String::formatted(
@@ -86,6 +86,7 @@ private:
 #endif
     }
 
+    G1AudioProcessor& owner;
     juce::Label title, status;
     juce::ComboBox budgetSelector;
     juce::TextButton initializeButton;
