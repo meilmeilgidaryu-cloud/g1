@@ -9,6 +9,8 @@ struct StringCalibration {
     const std::uint32_t* delaySamples{};
     const float* hammerReflection{};
     const float* bridgeReflection{};
+    // Measured characteristic transverse-wave impedance sqrt(tension * linear density), N s/m.
+    const float* bridgeImpedanceNsPerM{};
 };
 struct HammerCalibration {
     // Per-string SI coefficients for nonlinear spring + two Maxwell branches.
@@ -41,6 +43,9 @@ bool uploadHammerCalibration(const HammerCalibration& calibration) noexcept;
 // Offline/diagnostic synchronous step; compression is nonnegative and dt is seconds.
 bool stepHammerContact(const float* compression, const float* compressionVelocity, float* contactForce, float dtSeconds) noexcept;
 bool stepStringWaveguides(const float* hammerExcitation, const float* bridgeExcitation, float* bridgeTravelingWave) noexcept;
+// Reciprocal staggered GPU step: string waves load the shared board, whose motion drives each bridge boundary.
+// Requires measured string impedance, bridge reflection and soundboard modal calibration.
+bool stepCoupledWaveguides(const float* hammerExcitation, float* bridgeTravelingWave, float dtSeconds) noexcept;
 // Offline/diagnostic synchronous step; deliberately not safe for a realtime audio callback.
 bool advanceSharedSoundboard(const float* bridgeForces, float* bridgeDisplacements, float dtSeconds) noexcept;
 }
