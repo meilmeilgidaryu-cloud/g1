@@ -492,8 +492,6 @@ bool initializeAnalyticalCalibration(double sampleRate) noexcept {
      }
    }
  }
- constexpr float hammerReflectionEstimate=0.995f;
- constexpr float bridgeReflectionEstimate=0.985f;
  constexpr float effectiveHammerMassKg=0.008f;
  constexpr float dampingRatioEstimate=0.35f;
  for(unsigned slot=0;slot<voices;++slot) {
@@ -501,13 +499,17 @@ bool initializeAnalyticalCalibration(double sampleRate) noexcept {
    const auto* entry=g1::physics::findPianoScale(note);
    g1::physics::StringScaleDerived derived{};
    if(!entry||!g1::physics::deriveStringScale(note,sampleRate,derived)) return false;
+   const float targetT60=std::clamp(3.0f*sqrtf(440.0f/entry->frequencyHz),1.0f,7.0f);
+   const float cycleLogLoss=6.90775527898f/(entry->frequencyHz*targetT60);
+   const float hammerReflectionEstimate=expf(-0.35f*cycleLogLoss);
+   const float bridgeReflectionEstimate=expf(-0.65f*cycleLogLoss);
    const float omegaString=6.2831853071795864769f*entry->frequencyHz;
    const float stiffness=omegaString*omegaString*effectiveHammerMassKg;
    const float cubic=0.15f*stiffness/(0.001f*0.001f);
    const float dampingValue=2.0f*dampingRatioEstimate*sqrtf(stiffness*effectiveHammerMassKg);
    for(unsigned string=0;string<stringsPerVoice;++string) {
      const unsigned lane=slot*stringsPerVoice+string;
-     delays[lane]=derived.roundTripDelaySamples;
+     delays[lane]=derived.oneWayDelaySamples;
      hammerR[lane]=hammerReflectionEstimate;
      bridgeR[lane]=bridgeReflectionEstimate;
      impedance[lane]=derived.characteristicImpedanceNsPerMetre;
@@ -580,8 +582,10 @@ bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sam
  if(!scale||!g1::physics::deriveStringScale(midiNote,sampleRate,derived)) return false;
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock) return false;
- constexpr float hammerReflectionEstimate=0.995f;
- constexpr float bridgeReflectionEstimate=0.985f;
+ const float targetT60=std::clamp(3.0f*sqrtf(440.0f/scale->frequencyHz),1.0f,7.0f);
+ const float cycleLogLoss=6.90775527898f/(scale->frequencyHz*targetT60);
+ const float hammerReflectionEstimate=expf(-0.35f*cycleLogLoss);
+ const float bridgeReflectionEstimate=expf(-0.65f*cycleLogLoss);
  constexpr float effectiveHammerMassKg=0.008f;
  constexpr float dampingRatioEstimate=0.35f;
  constexpr float referenceCompressionMetres=0.001f;
@@ -596,7 +600,7 @@ bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sam
   layout.hammerK1,layout.hammerK3,layout.hammerC0,
   layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
   layout.hammerQ1,layout.hammerQ2,layout.bridgeIncidentPrevious,
-  first,derived.roundTripDelaySamples,midiNote,hammerReflectionEstimate,bridgeReflectionEstimate,
+  first,derived.oneWayDelaySamples,midiNote,hammerReflectionEstimate,bridgeReflectionEstimate,
   derived.characteristicImpedanceNsPerMetre,stiffness,cubic,damping,
   0.25f*stiffness,0.002f,0.10f*stiffness,0.012f);
  return cudaGetLastError()==cudaSuccess;
