@@ -57,7 +57,7 @@ __global__ void advanceModesKernel(const float* forces,const float* shape,const 
  // Unlike explicit Euler, this remains stable for under-, critical-, and
  // over-damped modes at large dt (provided the calibrated parameters are valid).
  const float w=omega[m];
- const float alpha=0.5f*damping[m]/mass[m];
+ const float alpha=0.5f*damping[m];
  const float w2=w*w;
  const float q=w2-alpha*alpha;
  float C=1.0f, S=dt;
