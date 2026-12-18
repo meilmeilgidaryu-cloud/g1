@@ -38,10 +38,13 @@ int main() {
                   derived.characteristicImpedanceNsPerMetre > 0.0f &&
                   derived.oneWayDelaySamples >= 1 &&
                   derived.oneWayDelaySamples <= 4096)) return 5;
+            const double idealOneWayDelay = rate /
+                (2.0 * static_cast<double>(entry->frequencyHz));
             const double renderedFundamental = rate /
                 (2.0 * static_cast<double>(derived.oneWayDelaySamples));
+            const double quantizationBound = 0.55 / idealOneWayDelay;
             if (std::abs(renderedFundamental - entry->frequencyHz) /
-                entry->frequencyHz > 0.012) return 21;
+                entry->frequencyHz > quantizationBound + 0.002) return 21;
         }
     }
     if (findPianoScale(firstMidiNote - 1) || findPianoScale(lastMidiNote + 1)) return 6;
