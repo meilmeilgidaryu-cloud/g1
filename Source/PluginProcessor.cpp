@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "GpuBackend.h"
 #include "GpuPianoState.h"
+#include "G1SessionLog.h"
 
 namespace {
 class G1AudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -31,6 +32,7 @@ public:
         diagnostics.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(diagnostics);
         startTimerHz(4);
+        G1SessionLog::write("Editor opened; session log: " + G1SessionLog::path());
 
         status.setText("GPU is not initialized. CUDA context and VRAM remain unused.",
                        juce::dontSendNotification);
@@ -43,11 +45,13 @@ public:
 
     void timerCallback() override
     {
-        diagnostics.setText(juce::String::formatted("GPU voices %u | rendered blocks %llu | underrun frames %llu | render failures %llu",
+        diagnostics.setText(juce::String::formatted("GPU voices %u | rendered blocks %llu | underrun frames %llu | render failures %llu | output overflows %llu",
             owner.activeModelVoiceCount(),
             static_cast<unsigned long long>(owner.renderedBlockCount()),
             static_cast<unsigned long long>(owner.audioUnderrunFrameCount()),
-            static_cast<unsigned long long>(owner.renderFailureCount())), juce::dontSendNotification);
+            static_cast<unsigned long long>(owner.renderFailureCount()),
+            static_cast<unsigned long long>(owner.outputOverflowCount())), juce::dontSendNotification);
+        if ((++diagnosticTicks % 4) == 0) G1SessionLog::write(diagnostics.getText());
     }
 
     void paint(juce::Graphics& g) override
@@ -83,6 +87,7 @@ private:
         const auto result = g1::gpu::initialize(selectedBudget);
         if (result != g1::gpu::Status::ready)
         {
+            G1SessionLog::write("GPU initialization failed; status=" + juce::String(static_cast<int>(result)));
             status.setText("GPU initialization failed. Check CUDA runtime, SM 6.1 device, and free VRAM.",
                            juce::dontSendNotification);
             return;
@@ -90,16 +95,19 @@ private:
 
         if (!g1::engine::initializeDeviceState()) {
             g1::gpu::shutdown();
+            G1SessionLog::write("CUDA initialized but piano device-state allocation failed");
             status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
             return;
         }
         if (!g1::engine::initializeAnalyticalCalibration(owner.currentSampleRateForGpu())) {
             g1::engine::shutdownDeviceState();
             g1::gpu::shutdown();
+            G1SessionLog::write("Analytical string/soundboard initialization failed");
             status.setText("GPU memory allocated, but analytical string/soundboard initialization failed.", juce::dontSendNotification);
             return;
         }
         owner.gpuResourcesAcquiredState() = true;
+        G1SessionLog::write("GPU initialized successfully");
         const auto device = g1::gpu::queryDevice();
         const auto engine = g1::engine::queryState();
         status.setText(juce::String::formatted(
@@ -113,6 +121,7 @@ private:
 #endif
     }
 
+    unsigned diagnosticTicks = 0;
     G1AudioProcessor& owner;
     juce::Label title, status, diagnostics;
     juce::ComboBox budgetSelector;
@@ -123,12 +132,16 @@ private:
 
 G1AudioProcessor::~G1AudioProcessor()
 {
-    // Stop the model thread before releasing any CUDA allocations/context.
+    G1SessionLog::write("Processor destructor entered; stopping CUDA model worker");
     modelWorker.stopAndJoin();
+    G1SessionLog::write("CUDA model worker stopped");
 #if G1_HAS_CUDA
     if (gpuResourcesAcquired) {
+        G1SessionLog::write("CUDA device-state shutdown begin");
         g1::engine::shutdownDeviceState();
+        G1SessionLog::write("CUDA device-state shutdown complete; CUDA runtime shutdown begin");
         g1::gpu::shutdown();
+        G1SessionLog::write("CUDA runtime shutdown complete");
     }
 #endif
 }
@@ -136,10 +149,12 @@ G1AudioProcessor::~G1AudioProcessor()
 G1AudioProcessor::G1AudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
+    G1SessionLog::write("Audio processor constructed");
 }
 
 void G1AudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    G1SessionLog::write("prepareToPlay sampleRate=" + juce::String(sampleRate, 1) + " blockSize=" + juce::String(samplesPerBlock));
     currentSampleRate = sampleRate;
     maximumBlockSize = samplesPerBlock;
     modelWorker.setSampleRate(sampleRate);

@@ -2,6 +2,7 @@
 #include "MidiEventQueue.h"
 #include "VoiceStringLayout.h"
 #include "GpuPianoState.h"
+#include "G1SessionLog.h"
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
@@ -35,7 +36,9 @@ public:
     // lane-configuration call while the processor is being destroyed.
     void stopAndJoin() noexcept
     {
+        G1SessionLog::write("Worker stop requested");
         stopThread(-1);
+        G1SessionLog::write("Worker thread joined");
     }
 
     std::uint32_t activeVoiceCount() const noexcept
@@ -173,17 +176,38 @@ private:
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
                                             outputFrames.data(), frames, 1.0f / sr)) {
-            renderFailures.fetch_add(1, std::memory_order_relaxed);
+            const auto failures = renderFailures.fetch_add(1, std::memory_order_relaxed) + 1;
+            G1SessionLog::write("CUDA render failed; failureCount=" + juce::String(static_cast<juce::int64>(failures)));
             return;
+        }
+        float peak = 0.0f;
+        double sumSquares = 0.0;
+        std::uint32_t nonFinite = 0;
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            const float sample = outputFrames[i];
+            if (!std::isfinite(sample)) { ++nonFinite; continue; }
+            peak = std::max(peak, std::abs(sample));
+            sumSquares += static_cast<double>(sample) * sample;
+        }
+        const auto nextBlock = renderedBlocks.load(std::memory_order_relaxed) + 1;
+        if ((nextBlock % 64u) == 0u || nonFinite != 0u) {
+            const double rms = std::sqrt(sumSquares / static_cast<double>(frames));
+            G1SessionLog::write("CUDA audio block=" + juce::String(static_cast<juce::int64>(nextBlock))
+                + " frames=" + juce::String(frames) + " peak=" + juce::String(peak, 9)
+                + " rms=" + juce::String(rms, 9) + " nonFinite=" + juce::String(nonFinite)
+                + " activeVoices=" + juce::String(activeVoices.load(std::memory_order_relaxed)));
         }
         if (writeAudio(outputFrames.data(), frames))
             renderedBlocks.fetch_add(1, std::memory_order_relaxed);
-        else
-            outputOverflows.fetch_add(1, std::memory_order_relaxed);
+        else {
+            const auto overflows = outputOverflows.fetch_add(1, std::memory_order_relaxed) + 1;
+            G1SessionLog::write("Audio output ring overflow; count=" + juce::String(static_cast<juce::int64>(overflows)));
+        }
     }
 
     void run() override
     {
+        G1SessionLog::write("CUDA model worker thread started");
         g1::audio::MidiEvent event{};
         std::array<g1::audio::MidiEvent, g1::audio::midiQueueCapacity> blockEvents{};
         std::uint32_t eventCount = 0;
@@ -202,6 +226,7 @@ private:
             }
             if (!consumedAny) wait(1);
         }
+        G1SessionLog::write("CUDA model worker thread exiting");
     }
 
     void apply(const g1::audio::MidiEvent& event) noexcept
