@@ -45,6 +45,7 @@ DeviceLayout layout{};
 bool calibrated=false;
 bool stringsCalibrated=false;
 bool hammerCalibrated=false;
+float cachedRenderDecayDt=0.0f;
 std::uint32_t stateUsers=0;
 
 __global__ void stepWaveguidesKernel(float* forward,float* backward,
@@ -102,6 +103,14 @@ __global__ void stepHammerContactKernel(const float* compression,const float* ve
  // enforce unilateral contact so unloading never creates tensile force.
  const float trial=k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s];
  force[s]=fmaxf(0.0f,trial);
+}
+__global__ void updateHammerDecayKernel(const float* tau1,const float* tau2,
+ float* decay1,float* decay2,float dt)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ decay1[s]=expf(-dt/tau1[s]);
+ decay2[s]=expf(-dt/tau2[s]);
 }
 __global__ void convertHammerForceToWaveKernel(const float* contactForce,
  const float* bridgeImpedance,float* displacementExcitation,float dt)
@@ -611,6 +620,7 @@ bool uploadHammerCalibration(const HammerCalibration& c) noexcept {
     cudaMemset(layout.hammerQ1,0,stringCount*sizeof(float))!=cudaSuccess||
     cudaMemset(layout.hammerQ2,0,stringCount*sizeof(float))!=cudaSuccess) return false;
  hammerCalibrated=true;
+ cachedRenderDecayDt=0.0f;
  return true;
 }
 bool stepHammerContact(const float* compression,const float* velocity,float* output,float dt) noexcept {
@@ -687,16 +697,11 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock||!stringsCalibrated||!calibrated||!hammerCalibrated) return false;
  const auto inputBytes=static_cast<std::size_t>(frameCount)*stringCount*sizeof(float);
- static float cachedDecayDt=0.0f;
- if(cachedDecayDt!=dtSeconds) {
-   std::vector<float> decay1(stringCount),decay2(stringCount);
-   for(std::uint32_t lane=0;lane<stringCount;++lane) {
-     decay1[lane]=std::exp(-dtSeconds / static_cast<double>(0.002f));
-     decay2[lane]=std::exp(-dtSeconds / static_cast<double>(0.012f));
-   }
-   if(cudaMemcpy(layout.hammerDecay1,decay1.data(),stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess ||
-      cudaMemcpy(layout.hammerDecay2,decay2.data(),stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
-   cachedDecayDt=dtSeconds;
+ if(cachedRenderDecayDt!=dtSeconds) {
+   updateHammerDecayKernel<<<(stringCount+127)/128,128>>>(layout.hammerTau1,layout.hammerTau2,
+     layout.hammerDecay1,layout.hammerDecay2,dtSeconds);
+   if(cudaGetLastError()!=cudaSuccess) return false;
+   cachedRenderDecayDt=dtSeconds;
  }
  const auto uploadStart=std::chrono::steady_clock::now();
  if(cudaMemcpy(layout.renderCompressionFrames,compressionFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess||
