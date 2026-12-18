@@ -30,7 +30,8 @@ constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<s
 struct DeviceLayout {
  float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;
  float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;
- float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;\n float *hammerDecay1,*hammerDecay2;
+ float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;
+ float *hammerDecay1,*hammerDecay2;
  float *hammerCompressionInput,*hammerVelocityInput,*hammerContactForce;
  float *bridgeImpedance,*bridgeIncidentPrevious;
  std::uint32_t *delayLength,*cursor;
