@@ -235,9 +235,12 @@ __global__ void projectBoardAndMixKernel(
  __shared__ float reduction[stringCount];
  reduction[s]=pickup[s];
  __syncthreads();
- for(unsigned stride=stringCount/2u;stride>0u;stride>>=1u) {
-   if(s<stride) reduction[s]+=reduction[s+stride];
+ unsigned active=stringCount;
+ while(active>1u) {
+   const unsigned half=(active+1u)/2u;
+   if(s<active/2u) reduction[s]+=reduction[s+half];
    __syncthreads();
+   active=half;
  }
  if(s==0u) output[0]=reduction[0]*rsqrtf(static_cast<float>(stringCount));
 }
