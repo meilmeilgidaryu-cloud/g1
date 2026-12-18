@@ -34,9 +34,12 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          $rc = (Get-Command rc.exe -ErrorAction Stop).Source -replace '\\', '/'
-          Write-Host "Using Windows Resource Compiler: $rc"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON "-DCMAKE_RC_COMPILER:FILEPATH=$rc"
+          $cmake = Get-Command cmake.exe -All | Where-Object { $_.Source -like '*Kitware.CMake*' } | Select-Object -First 1 -ExpandProperty Source
+          if (-not $cmake) { throw 'Native Kitware CMake was not found on PATH' }
+          Write-Host "Using native CMake: $cmake"
+          & $cmake --version
+          & $cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
       - name: Build VST3 and Standalone
         shell: pwsh
         run: cmake --build build --config Release --parallel
