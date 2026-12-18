@@ -140,7 +140,8 @@ private:
         if (frames == 0 || frames > g1::engine::maximumRenderBlockFrames) return;
         // MIDI may arrive before the user initializes the CUDA backend.
         // Do not issue a doomed render or count it as a synthesis failure.
-        renderCommands.fetch_add(1, std::memory_order_relaxed);
+        const auto commandNumber = renderCommands.fetch_add(1, std::memory_order_relaxed) + 1u;
+        const bool collectDiagnostics = (commandNumber % 128u) == 0u;
         eventsPerBlock.fetch_add(eventCount, std::memory_order_relaxed);
         for (std::uint32_t i = 0; i < eventCount; ++i) {
             const auto t = static_cast<g1::audio::MidiEventType>(events[i].type);
@@ -218,7 +219,8 @@ private:
         g1::engine::RenderDiagnostics renderDiagnostics{};
         if (!g1::engine::queryState().allocated ||
             !g1::engine::renderCoupledBlock(compressionFrames.data(), velocityFrames.data(),
-                                            outputFrames.data(), frames, 1.0f / sr, &renderDiagnostics)) {
+                                            outputFrames.data(), frames, 1.0f / sr,
+                                            collectDiagnostics ? &renderDiagnostics : nullptr)) {
             const auto failures = renderFailures.fetch_add(1, std::memory_order_relaxed) + 1;
             G1SessionLog::write("CUDA render failed; failureCount=" + juce::String(static_cast<juce::int64>(failures)));
             return;
@@ -233,15 +235,17 @@ private:
             sumSquares += static_cast<double>(sample) * sample;
         }
         const auto nextBlock = renderedBlocks.load(std::memory_order_relaxed) + 1;
-        if ((nextBlock % 64u) == 0u || nonFinite != 0u) {
+        if (collectDiagnostics || nonFinite != 0u) {
             const double rms = std::sqrt(sumSquares / static_cast<double>(frames));
             G1SessionLog::write("CUDA audio block=" + juce::String(static_cast<juce::int64>(nextBlock))
                 + " frames=" + juce::String(frames) + " peak=" + juce::String(peak, 9)
                 + " rms=" + juce::String(rms, 9) + " nonFinite=" + juce::String(nonFinite)
-                + " contactForceMax=" + juce::String(renderDiagnostics.maxHammerContactForce, 9)
-                + " pickupMax=" + juce::String(renderDiagnostics.maxStringPickup, 12)
-                + " bridgeReactionMax=" + juce::String(renderDiagnostics.maxBridgeReactionForce, 9)
-                + " boardDisplacementMax=" + juce::String(renderDiagnostics.maxSoundboardDisplacement, 12)
+                + (collectDiagnostics
+                    ? " contactForceMax=" + juce::String(renderDiagnostics.maxHammerContactForce, 9)
+                      + " pickupMax=" + juce::String(renderDiagnostics.maxStringPickup, 12)
+                      + " bridgeReactionMax=" + juce::String(renderDiagnostics.maxBridgeReactionForce, 9)
+                      + " boardDisplacementMax=" + juce::String(renderDiagnostics.maxSoundboardDisplacement, 12)
+                    : juce::String())
                 + " activeVoices=" + juce::String(activeVoices.load(std::memory_order_relaxed)));
         }
         // Do not publish stale audio after the host has begun tearing down
