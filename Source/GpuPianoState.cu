@@ -9,6 +9,7 @@
 #include <vector>
 #include <algorithm>
 #include <array>
+#include <chrono>
 namespace {
 constexpr std::uint32_t voices=g1::engine::maximumVoices;
 constexpr std::uint32_t stringsPerVoice=g1::engine::stringsPerVoice;
@@ -685,9 +686,18 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
  const std::lock_guard<std::mutex> lock(stateMutex);
  if(!stateBlock||!stringsCalibrated||!calibrated||!hammerCalibrated) return false;
  const auto inputBytes=static_cast<std::size_t>(frameCount)*stringCount*sizeof(float);
+ const auto uploadStart=std::chrono::steady_clock::now();
  if(cudaMemcpy(layout.renderCompressionFrames,compressionFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess||
     cudaMemcpy(layout.renderVelocityFrames,velocityFrames,inputBytes,cudaMemcpyHostToDevice)!=cudaSuccess)
    return false;
+ const auto uploadEnd=std::chrono::steady_clock::now();
+ cudaEvent_t kernelStartEvent=nullptr,kernelEndEvent=nullptr;
+ if(diagnostics!=nullptr && (cudaEventCreate(&kernelStartEvent)!=cudaSuccess ||
+                              cudaEventCreate(&kernelEndEvent)!=cudaSuccess)) {
+   if(kernelStartEvent) cudaEventDestroy(kernelStartEvent);
+   if(kernelEndEvent) cudaEventDestroy(kernelEndEvent);
+   return false;
+ }
  int device=0,cooperative=0,multiprocessors=0,activeBlocksPerSm=0;
  if(cudaGetDevice(&device)!=cudaSuccess ||
     cudaDeviceGetAttribute(&cooperative,cudaDevAttrCooperativeLaunch,device)!=cudaSuccess ||
@@ -712,9 +722,18 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
    layout.soundboardVelocity,layout.renderOutput,layout.renderBlockSums,layout.modeForcePartials,frameCount,gridBlocks,dtSeconds,outputNormalization
  };
  void* kernelArgs[]={&params};
+ if(diagnostics!=nullptr && cudaEventRecord(kernelStartEvent,nullptr)!=cudaSuccess) {
+   cudaEventDestroy(kernelStartEvent); cudaEventDestroy(kernelEndEvent); return false;
+ }
  if(cudaLaunchCooperativeKernel(reinterpret_cast<void*>(renderCoupledBlockKernel),
-      dim3(gridBlocks),dim3(renderThreadsPerBlock),kernelArgs,0,nullptr)!=cudaSuccess)
+      dim3(gridBlocks),dim3(renderThreadsPerBlock),kernelArgs,0,nullptr)!=cudaSuccess) {
+   if(kernelStartEvent) cudaEventDestroy(kernelStartEvent);
+   if(kernelEndEvent) cudaEventDestroy(kernelEndEvent);
    return false;
+ }
+ if(diagnostics!=nullptr && cudaEventRecord(kernelEndEvent,nullptr)!=cudaSuccess) {
+   cudaEventDestroy(kernelStartEvent); cudaEventDestroy(kernelEndEvent); return false;
+ }
  // One persistent block advances all 768 strings and the shared 96-mode board
  // across the entire audio block, avoiding thousands of per-sample launches.
  if (diagnostics != nullptr) {
@@ -734,8 +753,20 @@ bool renderCoupledBlock(const float* compressionFrames,const float* velocityFram
    for (const auto value : reaction) diagnostics->maxBridgeReactionForce=std::max(diagnostics->maxBridgeReactionForce,std::abs(value));
    for (const auto value : board) diagnostics->maxSoundboardDisplacement=std::max(diagnostics->maxSoundboardDisplacement,std::abs(value));
  }
- return cudaMemcpy(monoOutput,layout.renderOutput,
+ const auto downloadStart=std::chrono::steady_clock::now();
+ const bool outputCopied=cudaMemcpy(monoOutput,layout.renderOutput,
    static_cast<std::size_t>(frameCount)*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
+ const auto downloadEnd=std::chrono::steady_clock::now();
+ if(diagnostics!=nullptr) {
+   float kernelMs=0.0f;
+   const bool timingOk=outputCopied && cudaEventElapsedTime(&kernelMs,kernelStartEvent,kernelEndEvent)==cudaSuccess;
+   diagnostics->hostToDeviceMicros=static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(uploadEnd-uploadStart).count());
+   diagnostics->kernelMicros=timingOk ? kernelMs*1000.0f : -1.0f;
+   diagnostics->deviceToHostMicros=static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(downloadEnd-downloadStart).count());
+   cudaEventDestroy(kernelStartEvent); cudaEventDestroy(kernelEndEvent);
+   if(!timingOk) return false;
+ }
+ return outputCopied;
 }
 bool advanceSharedSoundboard(const float* forces,float* displacements,float dt) noexcept {
  if(!forces||!displacements||!std::isfinite(dt)||dt<=0.0f) return false;
