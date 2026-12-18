@@ -11,6 +11,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstring>
+#include <chrono>
 
 // Dedicated non-audio thread owns the model-side MIDI state. The audio
 // callback remains the sole producer of the SPSC queue.
@@ -122,6 +123,7 @@ private:
     std::atomic<std::uint64_t> gpuUnavailableBlocks{0}, zeroInputBlocks{0}, nonZeroInputBlocks{0};
     std::atomic<std::uint32_t> maxCompressionBits{0}, maxVelocityBits{0};
     std::atomic<std::uint64_t> lastDiagnosticBlock{0};
+    std::atomic<std::uint64_t> lastRenderMicros{0}, maxRenderMicros{0};
 
     bool writeAudio(const float* source, std::uint32_t frames) noexcept
     {
@@ -208,6 +210,11 @@ private:
             }
         }
         while (eventIndex < eventCount) apply(events[eventIndex++]);
+        // Release-tail expiry can deactivate voices without another MIDI event.
+        // Keep pickup normalization tied to the actual sounding voice count.
+        std::uint32_t actualActiveVoices = 0;
+        for (const auto& voice : voices) actualActiveVoices += voice.active ? 1u : 0u;
+        activeVoices.store(actualActiveVoices, std::memory_order_relaxed);
         auto updateMax = [](std::atomic<std::uint32_t>& dst, float value) {
             std::uint32_t bits = 0; std::memcpy(&bits, &value, sizeof(bits));
             auto old = dst.load(std::memory_order_relaxed);
@@ -229,6 +236,11 @@ private:
             G1SessionLog::write("CUDA render failed; failureCount=" + juce::String(static_cast<juce::int64>(failures)));
             return;
         }
+        const auto renderEnd = std::chrono::steady_clock::now();
+        const auto renderMicros = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(renderEnd - renderStart).count());
+        lastRenderMicros.store(renderMicros, std::memory_order_relaxed);
+        auto previousMaxMicros = maxRenderMicros.load(std::memory_order_relaxed);
+        while (previousMaxMicros < renderMicros && !maxRenderMicros.compare_exchange_weak(previousMaxMicros, renderMicros, std::memory_order_relaxed)) {}
         float peak = 0.0f;
         double sumSquares = 0.0;
         std::uint32_t nonFinite = 0;
@@ -285,6 +297,10 @@ private:
                 + " renderFailures=" + juce::String(static_cast<juce::int64>(renderFailures.load()))
                 + " outputOverflows=" + juce::String(static_cast<juce::int64>(outputOverflows.load()))
                 + " underrunFrames=" + juce::String(static_cast<juce::int64>(underrunFrames.load()))
+                + " renderUsLast=" + juce::String(static_cast<juce::int64>(lastRenderMicros.load()))
+                + " renderUsMax=" + juce::String(static_cast<juce::int64>(maxRenderMicros.load()))
+                + " renderBudgetUs=" + juce::String(static_cast<juce::int64>(1000000.0 * 480.0 / sampleRate.load()))
+                + " outputBufferedFrames=" + juce::String(static_cast<juce::int64>(audioWrite.load(std::memory_order_relaxed) - audioRead.load(std::memory_order_relaxed)))
                 + " stateAllocated=" + juce::String(state.allocated ? 1 : 0)
                 + " stateBytes=" + juce::String(static_cast<juce::int64>(state.bytes))
                 + " voices=" + juce::String(state.voices) + " stringsPerVoice=" + juce::String(state.stringsPerVoice)
