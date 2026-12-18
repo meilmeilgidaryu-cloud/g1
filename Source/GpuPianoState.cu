@@ -12,11 +12,11 @@ constexpr std::uint32_t delaySamples=4096;
 constexpr std::uint32_t modes=g1::engine::sharedSoundboardModes;
 constexpr std::uint64_t waveSamples=static_cast<std::uint64_t>(stringCount)*delaySamples;
 constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCount;
-constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*5u
+constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*10u
     + static_cast<std::uint64_t>(modes)*5u + couplingCount;
-constexpr std::uint64_t allocationBytes=floatCount*sizeof(float);
+constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<std::uint64_t>(stringCount)*2u*sizeof(std::uint32_t);
 struct DeviceLayout {
- float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce,*bridgeShape;
+ float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;\n float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;\n std::uint32_t *delayLength,*cursor;
  float *soundboardPosition,*soundboardVelocity,*modeOmega,*modeDamping,*modeMass;
 };
 std::mutex stateMutex;
@@ -26,6 +26,23 @@ DeviceLayout layout{};
 bool calibrated=false;
 std::uint32_t stateUsers=0;
 
+__global__ void stepWaveguidesKernel(float* forward,float* backward,
+ const std::uint32_t* delayLength,std::uint32_t* cursor,
+ const float* hammerReflection,const float* bridgeReflection,
+ const float* hammerExcitation,const float* bridgeExcitation,float* pickup)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ const std::uint32_t index=cursor[s];
+ const std::uint64_t base=static_cast<std::uint64_t>(s)*delaySamples;
+ const float towardBridge=forward[base+index];
+ const float towardHammer=backward[base+index];
+ pickup[s]=towardBridge+towardHammer;
+ forward[base+index]=hammerReflection[s]*towardHammer+hammerExcitation[s];
+ backward[base+index]=bridgeReflection[s]*towardBridge+bridgeExcitation[s];
+ const std::uint32_t next=index+1u;
+ cursor[s]=(next>=delayLength[s])?0u:next;
+}
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
 {
@@ -98,6 +115,33 @@ bool uploadSoundboardCalibration(const SoundboardCalibration& c) noexcept {
     return false;
  calibrated=true;
  return true;
+}
+bool uploadStringCalibration(const StringCalibration& c) noexcept {
+ if(!c.delaySamples||!c.hammerReflection||!c.bridgeReflection) return false;
+ for(unsigned s=0;s<stringCount;++s)
+  if(c.delaySamples[s]==0u||c.delaySamples[s]>delaySamples||
+     !std::isfinite(c.hammerReflection[s])||std::abs(c.hammerReflection[s])>1.0f||
+     !std::isfinite(c.bridgeReflection[s])||std::abs(c.bridgeReflection[s])>1.0f) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock) return false;
+ if(cudaMemcpy(layout.delayLength,c.delaySamples,stringCount*sizeof(std::uint32_t),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemset(layout.cursor,0,stringCount*sizeof(std::uint32_t))!=cudaSuccess||
+    cudaMemcpy(layout.hammerReflection,c.hammerReflection,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.bridgeReflection,c.bridgeReflection,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess)
+    return false;
+ return true;
+}
+bool stepStringWaveguides(const float* hammer,const float* bridge,float* output) noexcept {
+ if(!hammer||!bridge||!output) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock) return false;
+ if(cudaMemcpy(layout.hammerExcitation,hammer,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.bridgeExcitation,bridge,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+ stepWaveguidesKernel<<<(stringCount+127)/128,128>>>(layout.forward,layout.backward,
+   layout.delayLength,layout.cursor,layout.hammerReflection,layout.bridgeReflection,
+   layout.hammerExcitation,layout.bridgeExcitation,layout.pickupOutput);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ return cudaMemcpy(output,layout.pickupOutput,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
 }
 bool advanceSharedSoundboard(const float* forces,float* displacements,float dt) noexcept {
  if(!forces||!displacements||!std::isfinite(dt)||dt<=0.0f) return false;
