@@ -23,6 +23,7 @@ public:
                             g1::engine::maximumVoices * g1::engine::stringsPerVoice, 0.0f),
           velocityFrames(compressionFrames.size(), 0.0f),
           outputFrames(g1::engine::maximumRenderBlockFrames, 0.0f),
+          blockEvents(g1::audio::midiQueueCapacity),
           queue(source)
     {
         startThread(juce::Thread::Priority::high);
@@ -295,7 +296,6 @@ private:
     {
         G1SessionLog::write("CUDA model worker thread started");
         g1::audio::MidiEvent event{};
-        std::array<g1::audio::MidiEvent, g1::audio::midiQueueCapacity> blockEvents{};
         std::uint32_t eventCount = 0;
         while (!threadShouldExit()) {
             bool consumedAny = false;
@@ -416,6 +416,7 @@ private:
     std::vector<float> compressionFrames;
     std::vector<float> velocityFrames;
     std::vector<float> outputFrames;
+    std::vector<g1::audio::MidiEvent> blockEvents;
     g1::audio::RealtimeMidiQueue& queue;
     std::array<Voice, 256> voices{};
     std::array<bool, 16> sustain{};
