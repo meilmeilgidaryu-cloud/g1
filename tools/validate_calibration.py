@@ -78,7 +78,7 @@ def validate():
         fail(f"{modes_path}: mode IDs must cover 0..95")
 
     strings_path = ROOT / "calibration/strings/string_termination.csv"
-    string_cols = ["string_lane", "midi_note", "course_index", "round_trip_delay_samples",
+    string_cols = ["string_lane", "midi_note", "course_index", "one_way_delay_samples",
                    "characteristic_impedance_ns_per_m", "hammer_reflection", "bridge_reflection",
                    "intrinsic_decay_per_round_trip", "provenance", "reference", "uncertainty"]
     strings = read_csv(strings_path, string_cols)
@@ -92,7 +92,7 @@ def validate():
         lanes.add(lane)
         number(row, "midi_note", strings_path, 21, 108)
         number(row, "course_index", strings_path, 0, 2)
-        number(row, "round_trip_delay_samples", strings_path, 1, 4096)
+        number(row, "one_way_delay_samples", strings_path, 1, 4096)
         number(row, "characteristic_impedance_ns_per_m", strings_path, 0, strict_min=True)
         number(row, "hammer_reflection", strings_path, -1, 1)
         number(row, "bridge_reflection", strings_path, -1, 1)
