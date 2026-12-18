@@ -6,6 +6,7 @@
 namespace {
 std::mutex lifecycleMutex;
 bool initialized = false;
+std::uint32_t clientCount = 0;
 std::uint64_t budgetBytes = 0;
 std::uint64_t reservedBytes = 0;
 std::unordered_map<void*, std::uint64_t> ownedAllocations;
@@ -19,8 +20,11 @@ Status initialize(std::uint32_t budgetMiB) noexcept
 
     const std::lock_guard<std::mutex> lock(lifecycleMutex);
     const auto requestedBudget = static_cast<std::uint64_t>(budgetMiB) * 1024u * 1024u;
-    if (initialized)
-        return requestedBudget == budgetBytes ? Status::ready : Status::error;
+    if (initialized) {
+        if (requestedBudget != budgetBytes) return Status::error;
+        ++clientCount;
+        return Status::ready;
+    }
 
     // First CUDA context creation is deferred until explicit activation.
     if (cudaFree(nullptr) != cudaSuccess)
@@ -43,6 +47,7 @@ Status initialize(std::uint32_t budgetMiB) noexcept
     reservedBytes = 0;
     ownedAllocations.clear();
     initialized = true;
+    clientCount = 1;
     return Status::ready;
 }
 
@@ -51,6 +56,8 @@ void shutdown() noexcept
     const std::lock_guard<std::mutex> lock(lifecycleMutex);
     if (!initialized)
         return;
+    if (clientCount > 1) { --clientCount; return; }
+    clientCount = 0;
 
     // Free only allocations owned by g1; never reset a host-shared CUDA context.
     for (const auto& allocation : ownedAllocations)
