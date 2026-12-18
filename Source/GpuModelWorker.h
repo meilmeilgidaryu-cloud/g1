@@ -262,6 +262,9 @@ private:
                       + " pickupMax=" + juce::String(renderDiagnostics.maxStringPickup, 12)
                       + " bridgeReactionMax=" + juce::String(renderDiagnostics.maxBridgeReactionForce, 9)
                       + " boardDisplacementMax=" + juce::String(renderDiagnostics.maxSoundboardDisplacement, 12)
+                      + " h2dUs=" + juce::String(renderDiagnostics.hostToDeviceMicros, 1)
+                      + " kernelUs=" + juce::String(renderDiagnostics.kernelMicros, 1)
+                      + " d2hUs=" + juce::String(renderDiagnostics.deviceToHostMicros, 1)
                     : juce::String())
                 + " activeVoices=" + juce::String(activeVoices.load(std::memory_order_relaxed)));
         }
