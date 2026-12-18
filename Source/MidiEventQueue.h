@@ -15,7 +15,8 @@ enum class MidiEventType : std::uint8_t {
     noteOff,
     sustain,
     allNotesOff,
-    allSoundOff
+    allSoundOff,
+    renderBlock
 };
 
 struct MidiEvent {
@@ -25,6 +26,7 @@ struct MidiEvent {
     std::uint8_t note{};
     std::uint8_t reserved{};
     float value{};
+    std::uint32_t frameCount{};
 };
 static_assert(std::is_trivially_copyable_v<MidiEvent>);
 
