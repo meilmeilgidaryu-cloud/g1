@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cmath>
+#include <vector>
 
 // Dedicated non-audio thread owns the model-side MIDI state. The audio
 // callback remains the sole producer of the SPSC queue.
@@ -41,6 +42,24 @@ public:
         return consumedEvents.load(std::memory_order_relaxed);
     }
 
+    std::uint64_t renderedBlockCount() const noexcept
+    {
+        return renderedBlocks.load(std::memory_order_relaxed);
+    }
+
+    int readAudio(float* destination, int frames) noexcept
+    {
+        if (destination == nullptr || frames <= 0) return 0;
+        const auto read = audioRead.load(std::memory_order_relaxed);
+        const auto write = audioWrite.load(std::memory_order_acquire);
+        const auto available = static_cast<std::uint32_t>(write - read);
+        const auto count = juce::jmin(static_cast<std::uint32_t>(frames), available);
+        for (std::uint32_t i = 0; i < count; ++i)
+            destination[i] = audioSamples[(read + i) & (audioCapacity - 1u)];
+        audioRead.store(read + count, std::memory_order_release);
+        return static_cast<int>(count);
+    }
+
     void setSampleRate(double value) noexcept
     {
         if (std::isfinite(value) && value >= 44100.0 && value <= 96000.0)
@@ -56,20 +75,90 @@ private:
         std::uint8_t activeStringCount{};
         bool active{};
         bool keyDown{};
+        bool hammerActive{};
+        float hammerPeak{};
+        std::uint32_t hammerAge{};
     };
+
+    static constexpr std::uint32_t audioCapacity = 65536u;
+    std::array<float, audioCapacity> audioSamples{};
+    alignas(64) std::atomic<std::uint64_t> audioWrite{0};
+    alignas(64) std::atomic<std::uint64_t> audioRead{0};
+    std::atomic<std::uint64_t> renderedBlocks{0};
+
+    bool writeAudio(const float* source, std::uint32_t frames) noexcept
+    {
+        const auto write = audioWrite.load(std::memory_order_relaxed);
+        const auto read = audioRead.load(std::memory_order_acquire);
+        if (frames > audioCapacity - static_cast<std::uint32_t>(write - read))
+            return false;
+        for (std::uint32_t i = 0; i < frames; ++i)
+            audioSamples[(write + i) & (audioCapacity - 1u)] = source[i];
+        audioWrite.store(write + frames, std::memory_order_release);
+        return true;
+    }
+
+    void renderBlock(const g1::audio::MidiEvent* events, std::uint32_t eventCount,
+                     std::uint32_t frames) noexcept
+    {
+        if (frames == 0 || frames > g1::engine::maximumRenderBlockFrames) return;
+        constexpr std::uint32_t lanes = g1::engine::maximumVoices * g1::engine::stringsPerVoice;
+        std::vector<float> compression(static_cast<std::size_t>(frames) * lanes, 0.0f);
+        std::vector<float> velocity(static_cast<std::size_t>(frames) * lanes, 0.0f);
+        std::vector<float> output(frames, 0.0f);
+        const float sr = static_cast<float>(sampleRate.load(std::memory_order_relaxed));
+        std::uint32_t eventIndex = 0;
+        for (std::uint32_t frame = 0; frame < frames; ++frame) {
+            while (eventIndex < eventCount && events[eventIndex].sampleOffset <= frame) {
+                apply(events[eventIndex]);
+                ++eventIndex;
+            }
+            for (const auto& voice : voices) {
+                if (!voice.active || !voice.hammerActive) continue;
+                constexpr float contactSeconds = 0.0025f;
+                const float t = static_cast<float>(voice.hammerAge) / sr;
+                if (t >= 0.015f) continue;
+                const float x = voice.hammerPeak * std::exp(-t / contactSeconds);
+                const float v = -x / contactSeconds;
+                for (std::uint32_t string = 0; string < voice.activeStringCount; ++string) {
+                    const auto lane = static_cast<std::uint32_t>(voice.firstStringLane) + string;
+                    const auto index = static_cast<std::size_t>(frame) * lanes + lane;
+                    compression[index] = x;
+                    velocity[index] = v;
+                }
+            }
+            for (auto& voice : voices)
+                if (voice.hammerActive && voice.hammerAge < 0xffffffffu)
+                    ++voice.hammerAge;
+        }
+        while (eventIndex < eventCount) apply(events[eventIndex++]);
+        if (g1::engine::queryState().allocated &&
+            g1::engine::renderCoupledBlock(compression.data(), velocity.data(), output.data(),
+                                           frames, 1.0f / sr)) {
+            if (writeAudio(output.data(), frames))
+                renderedBlocks.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
 
     void run() override
     {
         g1::audio::MidiEvent event{};
+        std::array<g1::audio::MidiEvent, g1::audio::midiQueueCapacity> blockEvents{};
+        std::uint32_t eventCount = 0;
         while (!threadShouldExit()) {
             bool consumedAny = false;
             while (queue.tryPop(event)) {
-                apply(event);
-                consumedEvents.fetch_add(1, std::memory_order_relaxed);
                 consumedAny = true;
+                if (static_cast<g1::audio::MidiEventType>(event.type) ==
+                    g1::audio::MidiEventType::renderBlock) {
+                    renderBlock(blockEvents.data(), eventCount, event.frameCount);
+                    eventCount = 0;
+                    continue;
+                }
+                if (eventCount < blockEvents.size()) blockEvents[eventCount++] = event;
+                consumedEvents.fetch_add(1, std::memory_order_relaxed);
             }
-            if (!consumedAny)
-                wait(1);
+            if (!consumedAny) wait(1);
         }
     }
 
@@ -103,7 +192,8 @@ private:
                 *target = {};
             } else {
                 *target = {event.note, channel, event.value, layout.firstStringLane,
-                           layout.activeStringCount, true, true};
+                           layout.activeStringCount, true, true, true,
+                           0.00045f * event.value, 0u};
             }
         } else if (type == MidiEventType::noteOff) {
             for (auto& voice : voices) {
