@@ -12,12 +12,12 @@ constexpr std::uint32_t delaySamples=4096;
 constexpr std::uint32_t modes=g1::engine::sharedSoundboardModes;
 constexpr std::uint64_t waveSamples=static_cast<std::uint64_t>(stringCount)*delaySamples;
 constexpr std::uint64_t couplingCount=static_cast<std::uint64_t>(modes)*stringCount;
-constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*10u
+constexpr std::uint64_t floatCount=waveSamples*2u + static_cast<std::uint64_t>(stringCount)*22u
     + static_cast<std::uint64_t>(modes)*5u + couplingCount;
 constexpr std::uint64_t allocationBytes=floatCount*sizeof(float) + static_cast<std::uint64_t>(stringCount)*2u*sizeof(std::uint32_t);
 struct DeviceLayout {
  float *forward,*backward,*hammerCompression,*hammerVelocity,*bridgePosition,*bridgeVelocity,*bridgeForce;
- float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;
+ float *hammerReflection,*bridgeReflection,*hammerExcitation,*bridgeExcitation,*pickupOutput,*bridgeShape;\n float *hammerK1,*hammerK3,*hammerC0,*hammerKMaxwell1,*hammerTau1,*hammerQ1,*hammerKMaxwell2,*hammerTau2,*hammerQ2;\n float *hammerCompressionInput,*hammerVelocityInput,*hammerContactForce;
  std::uint32_t *delayLength,*cursor;
  float *soundboardPosition,*soundboardVelocity,*modeOmega,*modeDamping,*modeMass;
 };
@@ -26,7 +26,7 @@ void* stateBlock=nullptr;
 std::uint64_t stateBytes=0;
 DeviceLayout layout{};
 bool calibrated=false;
-bool stringsCalibrated=false;
+bool stringsCalibrated=false;\nbool hammerCalibrated=false;
 std::uint32_t stateUsers=0;
 
 __global__ void stepWaveguidesKernel(float* forward,float* backward,
@@ -45,6 +45,18 @@ __global__ void stepWaveguidesKernel(float* forward,float* backward,
  backward[base+index]=bridgeReflection[s]*towardBridge+bridgeExcitation[s];
  const std::uint32_t next=index+1u;
  cursor[s]=(next>=delayLength[s])?0u:next;
+}
+__global__ void stepHammerContactKernel(const float* compression,const float* velocity,
+ const float* k1,const float* k3,const float* c0,const float* km1,const float* tau1,float* q1,
+ const float* km2,const float* tau2,float* q2,float* force,float dt)
+{
+ const unsigned s=blockIdx.x*blockDim.x+threadIdx.x;
+ if(s>=stringCount) return;
+ const float x=compression[s], v=velocity[s];
+ const float a1=expf(-dt/tau1[s]), a2=expf(-dt/tau2[s]);
+ q1[s]=a1*q1[s]+km1[s]*tau1[s]*(1.0f-a1)*v;
+ q2[s]=a2*q2[s]+km2[s]*tau2[s]*(1.0f-a2)*v;
+ force[s]=k1[s]*x+k3[s]*x*x*x+c0[s]*v+q1[s]+q2[s];
 }
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
@@ -125,11 +137,17 @@ bool initializeDeviceState() noexcept {
  layout.modeOmega=p;p+=modes;
  layout.modeDamping=p;p+=modes;
  layout.modeMass=p;p+=modes;
- layout.bridgeShape=p;
+ layout.bridgeShape=p;p+=couplingCount;
+ layout.hammerK1=p;p+=stringCount; layout.hammerK3=p;p+=stringCount;
+ layout.hammerC0=p;p+=stringCount; layout.hammerKMaxwell1=p;p+=stringCount;
+ layout.hammerTau1=p;p+=stringCount; layout.hammerQ1=p;p+=stringCount;
+ layout.hammerKMaxwell2=p;p+=stringCount; layout.hammerTau2=p;p+=stringCount;
+ layout.hammerQ2=p;p+=stringCount; layout.hammerCompressionInput=p;p+=stringCount;
+ layout.hammerVelocityInput=p;p+=stringCount; layout.hammerContactForce=p;
  auto* integers=reinterpret_cast<std::uint32_t*>(static_cast<unsigned char*>(memory)+floatCount*sizeof(float));
  layout.delayLength=integers;
  layout.cursor=integers+stringCount;
- stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stringsCalibrated=false;stateUsers=1;
+ stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stringsCalibrated=false;hammerCalibrated=false;stateUsers=1;
  return true;
 }
 void shutdownDeviceState() noexcept {
@@ -138,7 +156,7 @@ void shutdownDeviceState() noexcept {
  if(stateUsers>1) { --stateUsers; return; }
  stateUsers=0;
  gpu::freeDeviceBytes(stateBlock);
- stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;stringsCalibrated=false;
+ stateBlock=nullptr;stateBytes=0;layout={};calibrated=false;stringsCalibrated=false;hammerCalibrated=false;
 }
 StateInfo queryState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);
@@ -190,6 +208,47 @@ bool stepStringWaveguides(const float* hammer,const float* bridge,float* output)
    layout.hammerExcitation,layout.bridgeExcitation,layout.pickupOutput);
  if(cudaGetLastError()!=cudaSuccess) return false;
  return cudaMemcpy(output,layout.pickupOutput,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
+}
+bool uploadHammerCalibration(const HammerCalibration& c) noexcept {
+ if(!c.linearStiffnessNPerM||!c.cubicStiffnessNPerM3||!c.instantaneousDampingNsPerM||
+    !c.maxwellStiffness1NPerM||!c.maxwellRelaxation1Seconds||
+    !c.maxwellStiffness2NPerM||!c.maxwellRelaxation2Seconds) return false;
+ for(unsigned s=0;s<stringCount;++s)
+  if(!std::isfinite(c.linearStiffnessNPerM[s])||c.linearStiffnessNPerM[s]<=0.0f||
+     !std::isfinite(c.cubicStiffnessNPerM3[s])||c.cubicStiffnessNPerM3[s]<0.0f||
+     !std::isfinite(c.instantaneousDampingNsPerM[s])||c.instantaneousDampingNsPerM[s]<0.0f||
+     !std::isfinite(c.maxwellStiffness1NPerM[s])||c.maxwellStiffness1NPerM[s]<0.0f||
+     !std::isfinite(c.maxwellRelaxation1Seconds[s])||c.maxwellRelaxation1Seconds[s]<=0.0f||
+     !std::isfinite(c.maxwellStiffness2NPerM[s])||c.maxwellStiffness2NPerM[s]<0.0f||
+     !std::isfinite(c.maxwellRelaxation2Seconds[s])||c.maxwellRelaxation2Seconds[s]<=0.0f) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock) return false;
+ hammerCalibrated=false;
+ if(cudaMemcpy(layout.hammerK1,c.linearStiffnessNPerM,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerK3,c.cubicStiffnessNPerM3,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerC0,c.instantaneousDampingNsPerM,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerKMaxwell1,c.maxwellStiffness1NPerM,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerTau1,c.maxwellRelaxation1Seconds,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerKMaxwell2,c.maxwellStiffness2NPerM,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerTau2,c.maxwellRelaxation2Seconds,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemset(layout.hammerQ1,0,stringCount*sizeof(float))!=cudaSuccess||
+    cudaMemset(layout.hammerQ2,0,stringCount*sizeof(float))!=cudaSuccess) return false;
+ hammerCalibrated=true;
+ return true;
+}
+bool stepHammerContact(const float* compression,const float* velocity,float* output,float dt) noexcept {
+ if(!compression||!velocity||!output||!std::isfinite(dt)||dt<=0.0f) return false;
+ for(unsigned s=0;s<stringCount;++s)
+  if(!std::isfinite(compression[s])||compression[s]<0.0f||!std::isfinite(velocity[s])) return false;
+ const std::lock_guard<std::mutex> lock(stateMutex);
+ if(!stateBlock||!hammerCalibrated) return false;
+ if(cudaMemcpy(layout.hammerCompressionInput,compression,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
+    cudaMemcpy(layout.hammerVelocityInput,velocity,stringCount*sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess) return false;
+ stepHammerContactKernel<<<(stringCount+127)/128,128>>>(layout.hammerCompressionInput,layout.hammerVelocityInput,
+  layout.hammerK1,layout.hammerK3,layout.hammerC0,layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerQ1,
+  layout.hammerKMaxwell2,layout.hammerTau2,layout.hammerQ2,layout.hammerContactForce,dt);
+ if(cudaGetLastError()!=cudaSuccess) return false;
+ return cudaMemcpy(output,layout.hammerContactForce,stringCount*sizeof(float),cudaMemcpyDeviceToHost)==cudaSuccess;
 }
 bool advanceSharedSoundboard(const float* forces,float* displacements,float dt) noexcept {
  if(!forces||!displacements||!std::isfinite(dt)||dt<=0.0f) return false;
