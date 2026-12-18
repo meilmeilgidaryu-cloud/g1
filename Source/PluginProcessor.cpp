@@ -86,6 +86,14 @@ private:
 };
 } // namespace
 
+G1AudioProcessor::~G1AudioProcessor()
+{
+#if G1_HAS_CUDA
+    g1::engine::shutdownDeviceState();
+    g1::gpu::shutdown();
+#endif
+}
+
 G1AudioProcessor::G1AudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
