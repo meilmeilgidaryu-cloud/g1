@@ -27,5 +27,6 @@ private:
     // Internal audio and model state: FP32 only.
     double currentSampleRate = 96000.0;
     int maximumBlockSize = 0;
+    bool gpuResourcesAcquired = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(G1AudioProcessor)
 };
