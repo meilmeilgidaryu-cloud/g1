@@ -80,7 +80,7 @@ private:
         const auto device = g1::gpu::queryDevice();
         const auto engine = g1::engine::queryState();
         status.setText(juce::String::formatted(
-            "CUDA SM %u.%u | %.0f MiB budget | %.1f MiB reserved. %u voices, shared %u-mode soundboard state allocated; renderer not connected.",
+            "CUDA SM %u.%u | %.0f MiB budget | %.1f MiB reserved. %u voices, shared %u-mode soundboard; GPU render worker active (one-block latency).",
             device.computeMajor, device.computeMinor,
             static_cast<double>(device.budgetBytes) / (1024.0 * 1024.0),
             static_cast<double>(device.reservedBytes) / (1024.0 * 1024.0),
