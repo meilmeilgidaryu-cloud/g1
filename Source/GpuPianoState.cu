@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <cmath>
 #include <mutex>
+#include <vector>
+#include <algorithm>
+#include <array>
 namespace {
 constexpr std::uint32_t voices=g1::engine::maximumVoices;
 constexpr std::uint32_t stringsPerVoice=g1::engine::stringsPerVoice;
@@ -194,6 +197,70 @@ bool initializeDeviceState() noexcept {
  layout.cursor=integers+stringCount;
  stateBlock=memory;stateBytes=allocationBytes;calibrated=false;stringsCalibrated=false;hammerCalibrated=false;stateUsers=1;
  return true;
+}
+bool initializeAnalyticalCalibration(double sampleRate) noexcept {
+ if(!std::isfinite(sampleRate)||sampleRate<44100.0||sampleRate>96000.0) return false;
+ if(!queryState().allocated) return false;
+ std::vector<std::uint32_t> delays(stringCount);
+ std::vector<float> hammerR(stringCount), bridgeR(stringCount), impedance(stringCount);
+ std::vector<float> k1(stringCount), k3(stringCount), c0(stringCount), km1(stringCount), tau1(stringCount), km2(stringCount), tau2(stringCount);
+ // The 96 modes use the simply-supported rectangular-plate modal relation.
+ // Geometry, loss factor, modal mass and bridge projection are declared analytical
+ // starting estimates only; none are presented as measured instrument data.
+ struct Mode { float frequency; unsigned m,n; };
+ std::vector<Mode> candidates;
+ for(unsigned m=1;m<=20;++m) for(unsigned n=1;n<=20;++n) {
+   const double ratio=std::sqrt((static_cast<double>(m*m)+1.44*static_cast<double>(n*n))/2.44);
+   candidates.push_back({static_cast<float>(72.0*ratio),m,n});
+ }
+ std::sort(candidates.begin(),candidates.end(),[](const Mode& a,const Mode& b){return a.frequency<b.frequency;});
+ std::array<float,modes> omega{}, damping{}, mass{};
+ std::vector<float> shape(couplingCount);
+ for(unsigned mode=0;mode<modes;++mode) {
+   const auto& item=candidates[mode];
+   omega[mode]=6.2831853071795864769f*item.frequency;
+   damping[mode]=2.0f*0.008f*omega[mode]+0.35f;
+   mass[mode]=0.32f+0.0015f*item.frequency;
+   for(unsigned slot=0;slot<voices;++slot) {
+     const int note=21+static_cast<int>(slot%88u);
+     const float x=(static_cast<float>(note-21)+0.5f)/88.0f;
+     for(unsigned string=0;string<stringsPerVoice;++string) {
+       const unsigned lane=slot*stringsPerVoice+string;
+       const float y=0.43f+0.07f*static_cast<float>(string);
+       const float sx=sinf(3.14159265358979323846f*static_cast<float>(item.m)*x);
+       const float sy=sinf(3.14159265358979323846f*static_cast<float>(item.n)*y);
+       shape[static_cast<std::uint64_t>(mode)*stringCount+lane]=0.025f*sx*sy;
+     }
+   }
+ }
+ constexpr float hammerReflectionEstimate=0.995f;
+ constexpr float bridgeReflectionEstimate=0.985f;
+ constexpr float effectiveHammerMassKg=0.008f;
+ constexpr float dampingRatioEstimate=0.35f;
+ for(unsigned slot=0;slot<voices;++slot) {
+   const int note=21+static_cast<int>(slot%88u);
+   const auto* entry=g1::physics::findPianoScale(note);
+   g1::physics::StringScaleDerived derived{};
+   if(!entry||!g1::physics::deriveStringScale(note,sampleRate,derived)) return false;
+   const float omegaString=6.2831853071795864769f*entry->frequencyHz;
+   const float stiffness=omegaString*omegaString*effectiveHammerMassKg;
+   const float cubic=0.15f*stiffness/(0.001f*0.001f);
+   const float dampingValue=2.0f*dampingRatioEstimate*sqrtf(stiffness*effectiveHammerMassKg);
+   for(unsigned string=0;string<stringsPerVoice;++string) {
+     const unsigned lane=slot*stringsPerVoice+string;
+     delays[lane]=derived.roundTripDelaySamples;
+     hammerR[lane]=hammerReflectionEstimate;
+     bridgeR[lane]=bridgeReflectionEstimate;
+     impedance[lane]=derived.characteristicImpedanceNsPerMetre;
+     k1[lane]=stiffness; k3[lane]=cubic; c0[lane]=dampingValue;
+     km1[lane]=0.25f*stiffness; tau1[lane]=0.002f;
+     km2[lane]=0.10f*stiffness; tau2[lane]=0.012f;
+   }
+ }
+ const SoundboardCalibration board{omega.data(),damping.data(),mass.data(),shape.data()};
+ const StringCalibration strings{delays.data(),hammerR.data(),bridgeR.data(),impedance.data()};
+ const HammerCalibration hammer{k1.data(),k3.data(),c0.data(),km1.data(),tau1.data(),km2.data(),tau2.data()};
+ return uploadSoundboardCalibration(board)&&uploadStringCalibration(strings)&&uploadHammerCalibration(hammer);
 }
 void shutdownDeviceState() noexcept {
  const std::lock_guard<std::mutex> lock(stateMutex);

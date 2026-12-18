@@ -33,6 +33,8 @@ struct SoundboardCalibration {
     const float* bridgeShape{};
 };
 bool initializeDeviceState() noexcept;
+// Builds explicitly estimated, non-measured baseline parameters and uploads all 768 string lanes and 96 shared modes.
+bool initializeAnalyticalCalibration(double sampleRate) noexcept;
 void shutdownDeviceState() noexcept;
 StateInfo queryState() noexcept;
 // Calibration is mandatory before advancing the soundboard. bridgeShape is

@@ -70,6 +70,12 @@ private:
             status.setText("CUDA ready, but piano state allocation failed within the VRAM budget.", juce::dontSendNotification);
             return;
         }
+        if (!g1::engine::initializeAnalyticalCalibration(96000.0)) {
+            g1::engine::shutdownDeviceState();
+            g1::gpu::shutdown();
+            status.setText("GPU memory allocated, but analytical string/soundboard initialization failed.", juce::dontSendNotification);
+            return;
+        }
         owner.gpuResourcesAcquiredState() = true;
         const auto device = g1::gpu::queryDevice();
         const auto engine = g1::engine::queryState();
