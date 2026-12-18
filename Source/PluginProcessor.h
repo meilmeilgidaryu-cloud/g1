@@ -62,6 +62,16 @@ private:
     g1::audio::RealtimeMidiQueue modelMidiQueue{};
     G1GpuModelWorker modelWorker{modelMidiQueue};
     std::atomic<std::uint64_t> droppedModelMidiEvents{0};
+    std::atomic<std::uint64_t> hostMidiEvents{0};
+    std::atomic<std::uint64_t> hostMidiNoteOns{0};
+    std::atomic<std::uint64_t> hostMidiNoteOffs{0};
+    std::atomic<std::uint64_t> hostQueuePushFailures{0};
+    std::atomic<std::uint64_t> hostProcessBlocks{0};
+    std::uint64_t hostMidiEventCount() const noexcept { return hostMidiEvents.load(std::memory_order_relaxed); }
+    std::uint64_t hostMidiNoteOnCount() const noexcept { return hostMidiNoteOns.load(std::memory_order_relaxed); }
+    std::uint64_t hostMidiNoteOffCount() const noexcept { return hostMidiNoteOffs.load(std::memory_order_relaxed); }
+    std::uint64_t hostQueueFailureCount() const noexcept { return hostQueuePushFailures.load(std::memory_order_relaxed); }
+    std::uint64_t hostProcessBlockCount() const noexcept { return hostProcessBlocks.load(std::memory_order_relaxed); }
     void enqueueModelMidiEvent(const juce::MidiMessage& message, std::uint32_t sampleOffset) noexcept;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(G1AudioProcessor)
 };
