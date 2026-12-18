@@ -34,9 +34,9 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          $rc = (Get-Command rc.exe -ErrorAction Stop).Source
+          $rc = (Get-Command rc.exe -ErrorAction Stop).Source -replace '\\', '/'
           Write-Host "Using Windows Resource Compiler: $rc"
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON "-DCMAKE_RC_COMPILER=$rc"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG1_CUDA_ARCHITECTURES=61 -DG1_ENABLE_CUDA=ON "-DCMAKE_RC_COMPILER:FILEPATH=$rc"
       - name: Build VST3 and Standalone
         shell: pwsh
         run: cmake --build build --config Release --parallel
