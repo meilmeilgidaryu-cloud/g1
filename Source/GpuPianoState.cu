@@ -106,6 +106,34 @@ __global__ void convertHammerForceToWaveKernel(const float* contactForce,
  // Integrate that boundary velocity over this step to obtain displacement amplitude.
  displacementExcitation[s]=contactForce[s]*dt/(2.0f*bridgeImpedance[s]);
 }
+__global__ void configureVoiceLanesKernel(
+ float* forward,float* backward,std::uint32_t* delayLength,std::uint32_t* cursor,
+ float* hammerReflection,float* bridgeReflection,float* bridgeImpedance,
+ float* hammerK1,float* hammerK3,float* hammerC0,
+ float* hammerKMaxwell1,float* hammerTau1,float* hammerKMaxwell2,float* hammerTau2,
+ float* hammerQ1,float* hammerQ2,float* bridgeIncidentPrevious,
+ std::uint32_t firstLane,std::uint32_t delay,float h,float b,float z,
+ float k1,float k3,float c0,float km1,float tau1,float km2,float tau2)
+{
+ const std::uint32_t string=threadIdx.x;
+ if(string>=stringsPerVoice) return;
+ const std::uint32_t lane=firstLane+string;
+ delayLength[lane]=delay;
+ cursor[lane]=0u;
+ hammerReflection[lane]=h;
+ bridgeReflection[lane]=b;
+ bridgeImpedance[lane]=z;
+ hammerK1[lane]=k1; hammerK3[lane]=k3; hammerC0[lane]=c0;
+ hammerKMaxwell1[lane]=km1; hammerTau1[lane]=tau1;
+ hammerKMaxwell2[lane]=km2; hammerTau2[lane]=tau2;
+ hammerQ1[lane]=0.0f; hammerQ2[lane]=0.0f;
+ bridgeIncidentPrevious[lane]=0.0f;
+ const std::uint64_t base=static_cast<std::uint64_t>(lane)*delaySamples;
+ for(std::uint32_t i=0;i<delaySamples;++i) {
+   forward[base+i]=0.0f;
+   backward[base+i]=0.0f;
+ }
+}
 __global__ void advanceModesKernel(const float* forces,const float* shape,const float* omega,
  const float* damping,const float* mass,float* position,float* velocity,float dt)
 {
@@ -344,42 +372,16 @@ bool configureVoiceStringLanes(std::uint32_t voiceSlot, int midiNote, double sam
  const float cubic=0.15f*stiffness/(referenceCompressionMetres*referenceCompressionMetres);
  const float damping=2.0f*dampingRatioEstimate*sqrtf(stiffness*effectiveHammerMassKg);
  const std::uint32_t first=voiceSlot*stringsPerVoice;
- for(std::uint32_t i=0;i<stringsPerVoice;++i) {
-   const std::uint32_t lane=first+i;
-   const float h=hammerReflectionEstimate;
-   const float b=bridgeReflectionEstimate;
-   const float z=derived.characteristicImpedanceNsPerMetre;
-   const float k1=stiffness, k3=cubic, c0=damping;
-   const float km1=0.25f*stiffness, tau1=0.002f;
-   const float km2=0.10f*stiffness, tau2=0.012f;
-   const auto offset=static_cast<std::size_t>(lane);
-   if(cudaMemcpy(layout.delayLength+offset,&derived.roundTripDelaySamples,sizeof(std::uint32_t),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerReflection+offset,&h,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.bridgeReflection+offset,&b,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.bridgeImpedance+offset,&z,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerK1+offset,&k1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerK3+offset,&k3,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerC0+offset,&c0,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerKMaxwell1+offset,&km1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerTau1+offset,&tau1,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerKMaxwell2+offset,&km2,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemcpy(layout.hammerTau2+offset,&tau2,sizeof(float),cudaMemcpyHostToDevice)!=cudaSuccess||
-      cudaMemset(layout.hammerQ1+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.hammerQ2+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.cursor+offset,0,sizeof(std::uint32_t))!=cudaSuccess||
-      cudaMemset(layout.bridgeIncidentPrevious+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.hammerExcitation+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.bridgeExcitation+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.bridgeForce+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.pickupOutput+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.hammerCompressionInput+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.hammerVelocityInput+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.hammerContactForce+offset,0,sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.forward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess||
-      cudaMemset(layout.backward+static_cast<std::uint64_t>(lane)*delaySamples,0,delaySamples*sizeof(float))!=cudaSuccess)
-      return false;
- }
- return true;
+ configureVoiceLanesKernel<<<1,stringsPerVoice>>>(
+  layout.forward,layout.backward,layout.delayLength,layout.cursor,
+  layout.hammerReflection,layout.bridgeReflection,layout.bridgeImpedance,
+  layout.hammerK1,layout.hammerK3,layout.hammerC0,
+  layout.hammerKMaxwell1,layout.hammerTau1,layout.hammerKMaxwell2,layout.hammerTau2,
+  layout.hammerQ1,layout.hammerQ2,layout.bridgeIncidentPrevious,
+  first,derived.roundTripDelaySamples,hammerReflectionEstimate,bridgeReflectionEstimate,
+  derived.characteristicImpedanceNsPerMetre,stiffness,cubic,damping,
+  0.25f*stiffness,0.002f,0.10f*stiffness,0.012f);
+ return cudaGetLastError()==cudaSuccess;
 }
 bool stepStringWaveguides(const float* hammer,const float* bridge,float* output) noexcept {
  if(!hammer||!bridge||!output) return false;
