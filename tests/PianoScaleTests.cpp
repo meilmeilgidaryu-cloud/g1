@@ -36,8 +36,12 @@ int main() {
                   derived.waveSpeedMetresPerSecond > 0.0f &&
                   std::isfinite(derived.characteristicImpedanceNsPerMetre) &&
                   derived.characteristicImpedanceNsPerMetre > 0.0f &&
-                  derived.roundTripDelaySamples >= 1 &&
-                  derived.roundTripDelaySamples <= 4096)) return 5;
+                  derived.oneWayDelaySamples >= 1 &&
+                  derived.oneWayDelaySamples <= 4096)) return 5;
+            const double renderedFundamental = rate /
+                (2.0 * static_cast<double>(derived.oneWayDelaySamples));
+            if (std::abs(renderedFundamental - entry->frequencyHz) /
+                entry->frequencyHz > 0.012) return 21;
         }
     }
     if (findPianoScale(firstMidiNote - 1) || findPianoScale(lastMidiNote + 1)) return 6;
