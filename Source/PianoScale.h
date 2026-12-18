@@ -15,7 +15,7 @@ struct PianoScaleEntry {
 struct StringScaleDerived {
     float waveSpeedMetresPerSecond;
     float characteristicImpedanceNsPerMetre;
-    std::uint32_t roundTripDelaySamples;
+    std::uint32_t oneWayDelaySamples;
 };
 inline constexpr int firstMidiNote = 21;
 inline constexpr int lastMidiNote = 108;
@@ -25,7 +25,7 @@ inline constexpr std::size_t noteCount = 88;
 // table. Instrument-specific design data; not a universal piano scale.
 const std::array<PianoScaleEntry, noteCount>& pianoScale() noexcept;
 const PianoScaleEntry* findPianoScale(int midiNote) noexcept;
-// Derives wave speed, impedance and round-trip delay only. No damping or
-// reflection coefficients are fabricated where measurements are unavailable.
+// Derives wave speed, impedance and one-way propagation delay for each
+// directional delay line. No measured damping/reflection data is implied.
 bool deriveStringScale(int midiNote, double sampleRate, StringScaleDerived& out) noexcept;
 }
